@@ -8,3 +8,6 @@ description = "Lints Rust source files against code comments."
 
 [dependencies]
 rustc_lexer = "0.1.0"
+
+[lints]
+workspace = true

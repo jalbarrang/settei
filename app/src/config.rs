@@ -1,0 +1,84 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+const SETTINGS_FILE: &str = "settings.json";
+const LAYER_MODEL_SUBFOLDER: &str = "i-see-through";
+const SELECTION_MODEL_SUBFOLDER: &str = "sam21-tiny";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelFolders {
+    pub layers: Option<PathBuf>,
+    pub selection: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelKind {
+    Layers,
+    Selection,
+}
+
+fn default_models_dir() -> PathBuf {
+    std::env::var_os("PEEL_MODELS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../models"))
+}
+
+fn settings_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("PEEL_SETTINGS_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        home.map(|home| home.join("Library/Application Support/Peel"))
+    } else if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Peel"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home.map(|home| home.join(".config"))).map(|dir| dir.join("peel"))
+    }
+}
+
+impl ModelFolders {
+    pub fn load() -> ModelFolders {
+        settings_dir()
+            .and_then(|dir| std::fs::read(dir.join(SETTINGS_FILE)).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let dir = settings_dir().ok_or("cannot find a folder for Peel's settings")?;
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+        let json = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
+        std::fs::write(dir.join(SETTINGS_FILE), json).map_err(|error| error.to_string())
+    }
+
+    pub fn folder(&self, kind: ModelKind) -> PathBuf {
+        match kind {
+            ModelKind::Layers => self.layers.clone().unwrap_or_else(|| default_models_dir().join(LAYER_MODEL_SUBFOLDER)),
+            ModelKind::Selection => self.selection.clone().unwrap_or_else(|| default_models_dir().join(SELECTION_MODEL_SUBFOLDER)),
+        }
+    }
+
+    pub fn set(&mut self, kind: ModelKind, folder: PathBuf) {
+        match kind {
+            ModelKind::Layers => self.layers = Some(folder),
+            ModelKind::Selection => self.selection = Some(folder),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chosen_folder_wins_over_the_default() {
+        let mut folders = ModelFolders::default();
+        assert!(folders.folder(ModelKind::Layers).ends_with(LAYER_MODEL_SUBFOLDER));
+        folders.set(ModelKind::Selection, PathBuf::from("/models/sam2.1-large"));
+        assert_eq!(folders.folder(ModelKind::Selection), PathBuf::from("/models/sam2.1-large"));
+        let json = serde_json::to_string(&folders).unwrap();
+        assert_eq!(serde_json::from_str::<ModelFolders>(&json).unwrap(), folders);
+    }
+}

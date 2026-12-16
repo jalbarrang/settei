@@ -241,7 +241,7 @@ pub fn create_project(project: &Path, image: &Path, split: &Split) -> Result<Pro
 
 fn read_owner_map(project: &Path) -> Result<Vec<i32>, Error> {
     let owner = image::open(project.join("owner.png"))?.to_luma8();
-    Ok(owner.into_raw().iter().map(|&v| v as i32 - 1).collect())
+    Ok(owner.into_raw().iter().map(|&v| i32::from(v) - 1).collect())
 }
 
 pub struct BuiltLayers {

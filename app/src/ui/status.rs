@@ -14,18 +14,18 @@ pub fn view(s: &State, t: &Theme) -> El {
     } else {
         (tool_hint(s), t.text_secondary)
     };
-    let mut bar = row().key("status").w_full().h(28.0).px(12.0).gap(12.0).items_center().fill(t.card)
+    let mut status_row = row().key("status").w_full().h(28.0).px(12.0).gap(12.0).items_center().fill(t.card)
         .child(text(message).font(type_::LABEL).color(colour).grow(1.0).truncate());
     if s.error_message.is_some() || s.notice_message.is_some() {
-        bar = bar.child(button("dismiss", "OK", t, true).h(22.0).on_press(|s: &mut State| {
+        status_row = status_row.child(button("dismiss", "OK", t, true).h(22.0).on_press(|s: &mut State| {
             s.error_message = None;
             s.notice_message = None;
         }));
     }
     if let Some(hover_text) = hovered_layer_description(s) {
-        bar = bar.child(text(hover_text).font(type_::LABEL).color(t.text_secondary));
+        status_row = status_row.child(text(hover_text).font(type_::LABEL).color(t.text_secondary));
     }
-    bar.child(el())
+    status_row.child(el())
 }
 
 fn tool_hint(s: &State) -> String {

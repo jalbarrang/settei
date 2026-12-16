@@ -5,10 +5,7 @@ use super::{button, label, primary_button};
 use crate::state::{EngineState, State};
 
 pub fn view(s: &State, t: &Theme) -> El {
-    let ready = matches!(
-        s.engine_state,
-        EngineState::Ready { split_model_ready: true, segment_anything_ready: true, .. }
-    );
+    let ready = s.models_ready();
     let open = primary_button("open", "Open a picture…", t, ready && !s.is_busy());
     let open = if ready && !s.is_busy() {
         open.on_press(|_: &mut State, tx: &mut Tx| super::open_file_dialog(tx))
@@ -43,13 +40,13 @@ fn models(s: &State, t: &Theme) -> El {
     };
     match &s.engine_state {
         EngineState::Starting => col().child(label("Checking the models…", t)),
-        EngineState::Ready { split_model_ready, segment_anything_ready, fal_key_ready } => {
+        EngineState::Ready { split_model, segment_anything, fal_key_ready } => {
             let mut content = col().gap(4.0)
-                .child(line(*split_model_ready, "i-See-through layer model"))
-                .child(line(*segment_anything_ready, "Segment Anything (click to select)"))
+                .child(line(split_model.is_ok(), "i-See-through layer model"))
+                .child(line(segment_anything.is_ok(), "Segment Anything (click to select)"))
                 .child(line(*fal_key_ready, if *fal_key_ready { "Nano Banana key (optional)" } else { "Nano Banana: no key (optional, add one in Settings)" }));
-            if !(*split_model_ready && *segment_anything_ready) {
-                content = content.child(label("Run scripts/fetch-models.sh, then restart Peel.", t));
+            if !s.models_ready() {
+                content = content.child(label("Download the models (the README lists where), then choose their folders in Settings.", t).wrap());
             }
             content.child(button("settings", "Settings", t, true).on_press(|s: &mut State| s.settings_open = true))
         }

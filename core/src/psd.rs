@@ -108,12 +108,12 @@ fn composite(width: usize, height: usize, layers: &[PsdLayer]) -> Vec<f32> {
     let mut out = vec![0f32; width * height * 4];
     for layer in layers.iter().filter(|l| l.visible) {
         for (i, pixel) in layer.image.pixels.as_chunks::<4>().0.iter().enumerate() {
-            let alpha = pixel[3] as f32 / 255.0;
+            let alpha = f32::from(pixel[3]) / 255.0;
             if alpha == 0.0 {
                 continue;
             }
             for c in 0..3 {
-                out[i * 4 + c] = pixel[c] as f32 * alpha + out[i * 4 + c] * (1.0 - alpha);
+                out[i * 4 + c] = f32::from(pixel[c]) * alpha + out[i * 4 + c] * (1.0 - alpha);
             }
             out[i * 4 + 3] = alpha + out[i * 4 + 3] * (1.0 - alpha);
         }
@@ -134,19 +134,19 @@ pub fn encode_psd(width: usize, height: usize, layers: &[PsdLayer]) -> Vec<u8> {
     out.u32(0);
     out.u32(0);
     out.sized(|section| {
-        section.sized(|info| {
-            let start = info.0.len();
-            info.i16(-(layers.len() as i16));
+        section.sized(|records| {
+            let start = records.0.len();
+            records.i16(-(layers.len() as i16));
             for layer in layers {
-                layer_record(info, layer);
+                layer_record(records, layer);
             }
             for layer in layers {
                 for source_channel in SOURCE_CHANNEL_FOR_ID {
-                    info.u16(RAW_COMPRESSION);
-                    info.bytes(&channel_plane(layer, source_channel));
+                    records.u16(RAW_COMPRESSION);
+                    records.bytes(&channel_plane(layer, source_channel));
                 }
             }
-            info.pad_to(4, start);
+            records.pad_to(4, start);
         });
         section.u32(0);
     });

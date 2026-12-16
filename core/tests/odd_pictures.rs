@@ -1,7 +1,9 @@
+#![allow(clippy::unwrap_used, reason = "test helpers stop on a broken fixture")]
+
 use std::path::{Path, PathBuf};
 
 use peel_core::picture::{Rgba, load_picture, save_png};
-use peel_core::split::{SplitModels, model_canvas, models_present, split_picture};
+use peel_core::split::{SplitModels, model_canvas, find_models, split_picture};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("peel-odd-{}-{name}", std::process::id()));
@@ -43,12 +45,12 @@ fn a_busy_opaque_background_is_refused_with_a_clear_message() {
 #[ignore = "needs the i-See-through models and the Teio picture"]
 fn an_opaque_jpeg_splits_with_its_background_cut() {
     let Some(picture) = teio() else { return };
-    assert!(models_present(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../models/i-see-through")));
-    let mut flat = picture.clone();
+    assert!(find_models(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../models/i-see-through")).is_ok());
+    let mut flat = picture;
     for p in flat.pixels.as_chunks_mut::<4>().0 {
-        let a = p[3] as f32 / 255.0;
+        let a = f32::from(p[3]) / 255.0;
         for c in &mut p[..3] {
-            *c = (*c as f32 * a + 255.0 * (1.0 - a)) as u8;
+            *c = (f32::from(*c) * a + 255.0 * (1.0 - a)) as u8;
         }
         p[3] = 255;
     }

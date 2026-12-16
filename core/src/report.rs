@@ -65,7 +65,7 @@ fn copies_of(index: usize, layers: &[Layer], masks: &[Mask]) -> Vec<String> {
         let front = &layers[j].1;
         let total: i64 = (0..image.pixel_count())
             .filter(|&i| both.get(i))
-            .map(|i| (0..3).map(|c| (image.pixels[i * 4 + c] as i64 - front.pixels[i * 4 + c] as i64).abs()).sum::<i64>())
+            .map(|i| (0..3).map(|c| (i64::from(image.pixels[i * 4 + c]) - i64::from(front.pixels[i * 4 + c])).abs()).sum::<i64>())
             .sum();
         if (total as f64 / (count * 3) as f64) < COPY_MAX_MEAN_DIFFERENCE {
             copies.push(format!("{} ({count} px)", layers[j].0));
@@ -78,9 +78,9 @@ fn composite(layers: &[Layer], pixel_count: usize) -> Vec<[f32; 3]> {
     let mut out = vec![[0f32; 3]; pixel_count];
     for (_, image) in layers {
         for (i, pixel) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
-            let alpha = pixel[3] as f32 / 255.0;
+            let alpha = f32::from(pixel[3]) / 255.0;
             for c in 0..3 {
-                out[i][c] = pixel[c] as f32 * alpha + out[i][c] * (1.0 - alpha);
+                out[i][c] = f32::from(pixel[c]) * alpha + out[i][c] * (1.0 - alpha);
             }
         }
     }
@@ -111,7 +111,7 @@ pub fn measure(source: &Rgba, layers: &[Layer]) -> (Report, ReportMaps) {
     let visible = Mask::from_fn(width, height, |i| source.alpha(i) > SOLID_ALPHA);
     let holes = visible.and_not(&front);
     let wrong = Mask::from_fn(width, height, |i| {
-        let difference: f32 = (0..3).map(|c| (mixed[i][c] - source.pixels[i * 4 + c] as f32).abs()).sum::<f32>() / 3.0;
+        let difference: f32 = (0..3).map(|c| (mixed[i][c] - f32::from(source.pixels[i * 4 + c])).abs()).sum::<f32>() / 3.0;
         visible.get(i) && difference > WRONG_COLOUR_DIFFERENCE && !holes.get(i)
     });
     let report = Report { layers: layers.len(), holes_px: holes.count(), wrong_px: wrong.count(), per_layer };
@@ -130,7 +130,7 @@ fn problems_tile(source: &Rgba, maps: &ReportMaps) -> Rgba {
         } else if maps.holes.get(i) {
             [255, 0, 0]
         } else {
-            [0, 1, 2].map(|c| (source.pixels[i * 4 + c] as f32 * 0.5 + 127.0) as u8)
+            [0, 1, 2].map(|c| (f32::from(source.pixels[i * 4 + c]) * 0.5 + 127.0) as u8)
         };
         tile.pixels[i * 4..i * 4 + 3].copy_from_slice(&rgb);
         tile.pixels[i * 4 + 3] = 255;
@@ -142,9 +142,9 @@ fn layer_tile(image: &Rgba, hidden: &Mask) -> Rgba {
     let mut tile = Rgba::new(image.width, image.height);
     for i in 0..image.pixel_count() {
         let (x, y) = (i % image.width, i / image.width);
-        let alpha = image.alpha(i) as f32 / 255.0;
+        let alpha = f32::from(image.alpha(i)) / 255.0;
         for (c, tint) in HIDDEN_TINT.iter().enumerate() {
-            let mut v = image.pixels[i * 4 + c] as f32 * alpha + checker(x, y) * (1.0 - alpha);
+            let mut v = f32::from(image.pixels[i * 4 + c]) * alpha + checker(x, y) * (1.0 - alpha);
             if hidden.get(i) {
                 v = v * (1.0 - HIDDEN_TINT_SHARE) + tint * HIDDEN_TINT_SHARE;
             }

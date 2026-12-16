@@ -1,3 +1,4 @@
+mod config;
 mod doc;
 mod engine;
 mod render;
@@ -303,6 +304,14 @@ mod engine_integration_tests {
         let Some(mut rt) = tests::editor_runtime() else { return };
         rt.state.start_engine();
         pump(&mut rt, "Segment Anything", |state| state.selection_model_ready);
+        assert!(rt.state.models_ready(), "{:?}", rt.state.engine_state);
+        click(&mut rt, "settings");
+        assert!(rt.state.settings_open);
+        for key in ["choose-layer-models", "choose-selection-models"] {
+            assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(key)), "Settings shows {key}");
+        }
+        click(&mut rt, "settings-cancel");
+        assert!(!rt.state.settings_open);
 
         click(&mut rt, "layer-new");
         assert!(rt.state.layer_naming.is_some(), "New opens the name field");
@@ -355,7 +364,7 @@ mod engine_integration_tests {
         rt.pointer_up(x1, y1);
         rt.frame(1.0 / 60.0);
         let painted = layer_count(&rt.state, "tail tip");
-        eprintln!("brush added {} px", painted as i64 - assigned as i64);
+        eprintln!("brush added {} px", i64::from(painted) - i64::from(assigned));
 
         for key in ["view-active", "view-picture", "view-all", "zoom-in", "zoom-out", "zoom-fit", "layer-up", "layer-down"] {
             click(&mut rt, key);

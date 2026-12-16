@@ -13,7 +13,11 @@
   at build time.
 - Only the parity scripts need Python: they run the old engine in `engine/` with
   [uv](https://docs.astral.sh/uv/) to write reference results.
-- Download models with `scripts/fetch-models.sh` (about 300 MB; verifies every SHA-256).
+- Put the models in `models/i-see-through` and `models/sam21-tiny` for development; the README
+  lists where to download them. The app tests use these folders.
+- Lints: `[workspace.lints]` in `Cargo.toml` and `clippy.toml`. Integration test files allow
+  `unwrap` with a file-level `#![allow]`, because `allow-unwrap-in-tests` only covers `#[test]`
+  functions, not test helpers.
 
 ## Commands
 
@@ -35,7 +39,8 @@ The linter also runs as part of `cargo test --workspace` through the
 | `PEEL_PROJECT` | Project folder used by the headless `editor` scene. |
 | `PEEL_NO_ENGINE` | Set to any value to skip starting the engine worker (for snapshots and UI-only runs). |
 | `PEEL_FIXTURE` | Fixture project for UI tests; defaults to `/tmp/peel-fixture/teio.peel`. |
-| `PEEL_MODELS` | Model directory; defaults to `models/` in the workspace. |
+| `PEEL_MODELS` | Default model directory when no folder is chosen in Settings; defaults to `models/` in the workspace. |
+| `PEEL_SETTINGS_DIR` | Folder for `settings.json`; defaults to the platform's app settings folder. |
 | `PEEL_PARITY` | Folder with the Python reference results for the parity tests; defaults to `/tmp/peel-parity`. |
 | `FAL_KEY` / `FAL_API_KEY` | fal.ai key fallback when the keychain has no saved key. |
 

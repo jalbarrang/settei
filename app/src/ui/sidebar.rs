@@ -77,18 +77,18 @@ pub fn view(s: &State, t: &Theme) -> El {
 }
 
 fn export_section(s: &State, t: &Theme) -> El {
-    let Some(info) = &s.export_summary else {
+    let Some(summary) = &s.export_summary else {
         return col().gap(6.0).child(heading("EXPORT", t))
             .child(label("Export cleans the layers and writes a PSD into the project folder.", t).wrap());
     };
-    let folder = info.folder.clone();
+    let folder = summary.folder.clone();
     let mut content = col().gap(8.0).child(heading("EXPORT", t))
         .child(
             text(format!(
                 "{} layers · {} holes · {} px off-colour",
-                info.layer_count,
-                format_count(info.hole_pixel_count),
-                format_count(info.off_colour_pixel_count)
+                summary.layer_count,
+                format_count(summary.hole_pixel_count),
+                format_count(summary.off_colour_pixel_count)
             ))
             .font(type_::LABEL).color(t.text).wrap(),
         )
@@ -98,7 +98,7 @@ fn export_section(s: &State, t: &Theme) -> El {
                     let _ = tx.reveal_path(folder.join("layers.psd"));
                 }))
                 .child({
-                    let report_page = info.folder.join("report").join("index.html");
+                    let report_page = summary.folder.join("report").join("index.html");
                     button("show-report", "Report", t, true).on_press(move |_: &mut State, tx: &mut Tx| {
                         let _ = tx.open_path(&report_page);
                     })

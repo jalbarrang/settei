@@ -13,6 +13,7 @@ worker thread and talks to it with typed requests (see [Engine](engine.md)).
 | `app/src/state.rs` | All app state and every action the UI can take. Views only read state and call these actions. |
 | `app/src/doc.rs` | The editable document: picture, layers, owner map, brush, undo, project load/save. |
 | `app/src/render.rs` | Draws the canvas image from the document and the current view/look. |
+| `app/src/config.rs` | The saved model folders (`settings.json`) and their defaults. |
 | `app/src/engine.rs` | Runs `peel-core` on a worker thread: typed requests in, progress and results out. |
 | `app/src/ui/mod.rs` | Shared view shell and reusable widget builders. One file per screen area. |
 | `app/src/ui/welcome.rs` | First screen: what Peel does, open button, model and engine status. |
@@ -20,7 +21,7 @@ worker thread and talks to it with typed requests (see [Engine](engine.md)).
 | `app/src/ui/canvas.rs` | Picture display, pointer and gesture handling. |
 | `app/src/ui/sidebar.rs` | Right panel: layer list with buttons, export results, optional Nano Banana step. |
 | `app/src/ui/status.rs` | Bottom line: errors first, then progress, then pointer info and tool help. |
-| `app/src/ui/settings.rs` | Settings sheet for the fal.ai key, stored in the system keychain. |
+| `app/src/ui/settings.rs` | Settings sheet: a model folder per kind with its check result, and the fal.ai key (kept in the system keychain). |
 
 The Rust code follows the [comment policy](comment-policy.md): it has no comments, and
 intent is expressed through names, types and structure. This folder is the documentation.

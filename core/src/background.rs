@@ -11,7 +11,7 @@ pub fn is_opaque(picture: &Rgba) -> bool {
 }
 
 fn rgb(picture: &Rgba, i: usize) -> [f64; 3] {
-    [0, 1, 2].map(|c| picture.pixels[i * 4 + c] as f64)
+    [0, 1, 2].map(|c| f64::from(picture.pixels[i * 4 + c]))
 }
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -27,7 +27,7 @@ fn median_colour(picture: &Rgba, pixels: &[usize]) -> [f64; 3] {
     [0, 1, 2].map(|c| {
         let mut values: Vec<u8> = pixels.iter().map(|&i| picture.pixels[i * 4 + c]).collect();
         values.sort_unstable();
-        values[values.len() / 2] as f64
+        f64::from(values[values.len() / 2])
     })
 }
 

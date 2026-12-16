@@ -50,7 +50,7 @@ struct Grey {
 
 impl Grey {
     fn from_rgb(rgb: &[u8], width: usize, height: usize) -> Grey {
-        let values = rgb.as_chunks::<3>().0.iter().map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).collect();
+        let values = rgb.as_chunks::<3>().0.iter().map(|p| 0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])).collect();
         Grey { width, height, values }
     }
 
@@ -172,7 +172,7 @@ pub fn align_answer(reference_rgb: &[u8], answer_rgb: &[u8], width: usize, heigh
 
 pub fn warp_rgb(answer_rgb: &[u8], width: usize, height: usize, transform: &Similarity) -> Vec<u8> {
     let channels: Vec<Grey> = (0..3)
-        .map(|c| Grey { width, height, values: answer_rgb.as_chunks::<3>().0.iter().map(|p| p[c] as f32).collect() })
+        .map(|c| Grey { width, height, values: answer_rgb.as_chunks::<3>().0.iter().map(|p| f32::from(p[c])).collect() })
         .collect();
     let mut out = vec![0u8; width * height * 3];
     for y in 0..height {

@@ -1,13 +1,21 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ort::session::Session;
 use ort::value::TensorRef;
 
 use crate::cv_resize::{resize_linear_f32, resize_linear_u8};
-use crate::onnx::{Error, default_threads, load_model};
+use crate::onnx::{Error, Interface, default_threads, find_model_file, load_checked_model};
 
-pub const ENCODER_FILE: &str = "sam2.1_hiera_tiny.encoder.onnx";
-pub const DECODER_FILE: &str = "sam2.1_hiera_tiny.decoder.onnx";
+const ENCODER: Interface = Interface {
+    model: "Segment Anything 2.1 encoder",
+    inputs: &["image"],
+    outputs: &["image_embed", "high_res_feats_0", "high_res_feats_1"],
+};
+const DECODER: Interface = Interface {
+    model: "Segment Anything 2.1 decoder",
+    inputs: &["image_embed", "high_res_feats_0", "high_res_feats_1", "point_coords", "point_labels", "mask_input", "has_mask_input"],
+    outputs: &["masks", "iou_predictions"],
+};
 const INPUT_SIZE: usize = 1024;
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const STD: [f32; 3] = [0.229, 0.224, 0.225];
@@ -38,8 +46,13 @@ pub struct Guess {
     pub pixel_count: usize,
 }
 
-pub fn models_present(dir: &Path) -> bool {
-    dir.join(ENCODER_FILE).exists() && dir.join(DECODER_FILE).exists()
+pub struct SamFiles {
+    pub encoder: PathBuf,
+    pub decoder: PathBuf,
+}
+
+pub fn find_models(folder: &Path) -> Result<SamFiles, Error> {
+    Ok(SamFiles { encoder: find_model_file(folder, "encoder")?, decoder: find_model_file(folder, "decoder")? })
 }
 
 pub fn encoder_input(rgb: &[u8], size: (usize, usize)) -> Vec<f32> {
@@ -48,18 +61,19 @@ pub fn encoder_input(rgb: &[u8], size: (usize, usize)) -> Vec<f32> {
     let mut input = vec![0f32; 3 * plane];
     for (i, pixel) in resized.as_chunks::<3>().0.iter().enumerate() {
         for c in 0..3 {
-            input[c * plane + i] = (pixel[c] as f32 / 255.0 - MEAN[c]) / STD[c];
+            input[c * plane + i] = (f32::from(pixel[c]) / 255.0 - MEAN[c]) / STD[c];
         }
     }
     input
 }
 
 impl Sam {
-    pub fn load(dir: &Path) -> Result<Sam, Error> {
+    pub fn load(folder: &Path) -> Result<Sam, Error> {
+        let files = find_models(folder)?;
         let threads = default_threads();
         Ok(Sam {
-            encoder: load_model(&dir.join(ENCODER_FILE), threads)?,
-            decoder: load_model(&dir.join(DECODER_FILE), threads)?,
+            encoder: load_checked_model(&files.encoder, &ENCODER, threads)?,
+            decoder: load_checked_model(&files.decoder, &DECODER, threads)?,
             features: None,
             size: (0, 0),
         })

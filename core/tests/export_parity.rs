@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, reason = "test helpers stop on a broken fixture")]
+
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

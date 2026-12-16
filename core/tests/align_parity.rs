@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, reason = "test helpers stop on a broken fixture")]
+
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -13,7 +15,7 @@ fn mean_difference_on(a: &[u8], b: &[u8], mask: &Mask) -> f64 {
     let (mut total, mut count) = (0f64, 0usize);
     for i in 0..mask.width * mask.height {
         if mask.get(i) {
-            total += (0..3).map(|c| (a[i * 3 + c] as f64 - b[i * 3 + c] as f64).abs()).sum::<f64>() / 3.0;
+            total += (0..3).map(|c| (f64::from(a[i * 3 + c]) - f64::from(b[i * 3 + c])).abs()).sum::<f64>() / 3.0;
             count += 1;
         }
     }

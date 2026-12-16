@@ -49,7 +49,7 @@ pub fn resize_linear_u8(
         for (x, (tap, &(near, far))) in columns.iter().zip(&column_weights).enumerate() {
             for c in 0..channels {
                 out[x * channels + c] =
-                    line[tap.first * channels + c] as i32 * near + line[tap.second * channels + c] as i32 * far;
+                    i32::from(line[tap.first * channels + c]) * near + i32::from(line[tap.second * channels + c]) * far;
             }
         }
         out

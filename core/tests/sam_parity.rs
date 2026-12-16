@@ -1,7 +1,9 @@
+#![allow(clippy::unwrap_used, reason = "test helpers stop on a broken fixture")]
+
 use std::path::{Path, PathBuf};
 
 use peel_core::cv_resize::resize_linear_u8;
-use peel_core::sam::{PointLabel, Sam, models_present};
+use peel_core::sam::{PointLabel, Sam, find_models};
 
 fn parity_dir() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var("PEEL_PARITY").unwrap_or("/tmp/peel-parity".into()));
@@ -23,16 +25,16 @@ fn encoder_resize_matches_opencv() {
     let rgb = std::fs::read(dir.join("sam-rgb.bin")).unwrap();
     let want = std::fs::read(dir.join("sam-resized.bin")).unwrap();
     let got = resize_linear_u8(&rgb, 3, (n[0], n[1]), (1024, 1024));
-    let off: Vec<i32> = got.iter().zip(&want).map(|(&a, &b)| a as i32 - b as i32).filter(|d| *d != 0).collect();
+    let off: Vec<i32> = got.iter().zip(&want).map(|(&a, &b)| i32::from(a) - i32::from(b)).filter(|d| *d != 0).collect();
     let worst = off.iter().map(|d| d.abs()).max().unwrap_or(0);
     assert!(worst <= 1 && off.len() * 1000 < want.len(), "{} bytes differ, worst by {worst}", off.len());
 }
 
 #[test]
-#[ignore = "needs the Segment Anything models (scripts/fetch-models.sh)"]
+#[ignore = "needs the Segment Anything models in models/"]
 fn masks_match_python_engine() {
     let Some(dir) = parity_dir() else { return eprintln!("skipped: run tools/parity/sam_vectors.py first") };
-    assert!(models_present(&sam_models()), "Segment Anything models missing");
+    assert!(find_models(&sam_models()).is_ok(), "Segment Anything models missing");
     let n = numbers(&std::fs::read_to_string(dir.join("sam.json")).unwrap());
     let (size, limit, clicks) = ((n[0], n[1]), n[2], &n[3..]);
     let mut sam = Sam::load(&sam_models()).unwrap();

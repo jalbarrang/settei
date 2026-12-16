@@ -20,7 +20,7 @@ const CHECKERBOARD_DARK: u8 = 218;
 const CHECKERBOARD_CELL_SIZE: u32 = 8;
 
 fn blend_colour(from: [u8; 3], to: [u8; 3], amount: f32) -> [u8; 3] {
-    let channel = |start: u8, end: u8| (start as f32 + (end as f32 - start as f32) * amount).round() as u8;
+    let channel = |start: u8, end: u8| (f32::from(start) + (f32::from(end) - f32::from(start)) * amount).round() as u8;
     [
         channel(from[0], to[0]),
         channel(from[1], to[1]),
@@ -44,7 +44,7 @@ pub fn render_region(doc: &Doc, look: &RenderLook, output: &mut [u8], region: Pi
             } else {
                 CHECKERBOARD_DARK
             };
-            let alpha = source[3] as f32 / 255.0;
+            let alpha = f32::from(source[3]) / 255.0;
             let mut colour = blend_colour([checker_grey; 3], [source[0], source[1], source[2]], alpha);
             if look.view != View::PictureOnly && doc.is_pixel_visible(pixel_index) {
                 let owner = doc.owner_by_pixel[pixel_index];
@@ -55,7 +55,7 @@ pub fn render_region(doc: &Doc, look: &RenderLook, output: &mut [u8], region: Pi
                 } else if Some(owner as LayerId) == look.active_layer {
                     blend_colour(colour, layer_colours[owner as usize], 0.5)
                 } else {
-                    let grey = ((colour[0] as u32 * 3 + colour[1] as u32 * 6 + colour[2] as u32) / 10) as u8;
+                    let grey = ((u32::from(colour[0]) * 3 + u32::from(colour[1]) * 6 + u32::from(colour[2])) / 10) as u8;
                     blend_colour([grey; 3], [checker_grey; 3], 0.6)
                 };
             }

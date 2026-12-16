@@ -24,7 +24,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         .child(text(format!("{:.0}%", s.zoom * 100.0)).font(type_::LABEL).color(t.text_secondary).w(44.0).center())
         .child(button("zoom-in", "+", t, true).on_press(|s: &mut State| s.zoom_in()))
         .child(button("zoom-fit", "Fit", t, true).on_press(|s: &mut State| s.fit_picture_to_viewport()));
-    let can_undo = s.doc.as_ref().is_some_and(|doc| doc.can_undo());
+    let can_undo = s.doc.as_ref().is_some_and(super::super::doc::Doc::can_undo);
     let undo = button("undo", "Undo  ⌘Z", t, can_undo);
     let undo = if can_undo { undo.on_press(|s: &mut State| s.undo()) } else { undo };
     let can_export = !s.is_busy();

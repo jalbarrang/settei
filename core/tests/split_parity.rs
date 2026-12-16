@@ -1,8 +1,10 @@
+#![allow(clippy::unwrap_used, reason = "test helpers stop on a broken fixture")]
+
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use peel_core::picture::{Rgba, load_picture};
-use peel_core::split::{SplitModels, model_canvas, models_present, split_picture};
+use peel_core::split::{SplitModels, model_canvas, find_models, split_picture};
 
 fn parity_dir() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var("PEEL_PARITY").unwrap_or("/tmp/peel-parity".into())).join("split");
@@ -22,12 +24,12 @@ fn reference(dir: &Path) -> Reference {
     let text = std::fs::read_to_string(dir.join("split.json")).unwrap();
     let quoted: Vec<&str> = text.split('"').skip(1).step_by(2).collect();
     let image = PathBuf::from(quoted[1]);
-    let tags = quoted[3..].iter().map(|s| s.to_string()).collect();
+    let tags = quoted[3..].iter().map(std::string::ToString::to_string).collect();
     Reference { image, tags }
 }
 
 fn mean_difference(a: &Rgba, b: &Rgba) -> f64 {
-    a.pixels.iter().zip(&b.pixels).map(|(&x, &y)| (x as i32 - y as i32).abs() as f64).sum::<f64>() / a.pixels.len() as f64
+    a.pixels.iter().zip(&b.pixels).map(|(&x, &y)| f64::from((i32::from(x) - i32::from(y)).abs())).sum::<f64>() / a.pixels.len() as f64
 }
 
 struct SolidOverlap {
@@ -39,8 +41,8 @@ fn solid_overlap(a: &Rgba, b: &Rgba) -> SolidOverlap {
     let (mut differing, mut either) = (0usize, 0usize);
     for i in 0..a.pixel_count() {
         let (x, y) = (a.alpha(i) > 127, b.alpha(i) > 127);
-        differing += (x != y) as usize;
-        either += (x || y) as usize;
+        differing += usize::from(x != y);
+        either += usize::from(x || y);
     }
     SolidOverlap { differing, either }
 }
@@ -56,10 +58,10 @@ fn model_canvas_matches_python() {
 }
 
 #[test]
-#[ignore = "needs the i-See-through models (scripts/fetch-models.sh)"]
+#[ignore = "needs the i-See-through models in models/"]
 fn layers_match_python_split() {
     let Some(dir) = parity_dir() else { return eprintln!("skipped: run tools/parity/split_vectors.py first") };
-    assert!(models_present(&split_models()), "i-See-through models missing");
+    assert!(find_models(&split_models()).is_ok(), "i-See-through models missing");
     let reference = reference(&dir);
     let mut models = SplitModels::load(&split_models()).unwrap();
     let started = Instant::now();

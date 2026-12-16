@@ -37,7 +37,7 @@ The toolbar buttons select the same tools and show the active one.
 | `Cmd+Z` / toolbar Undo | Undo the last edit. |
 | Toolbar Open… | Open a picture or a `.peel` project folder. |
 | Toolbar Export PSD | Clean the layers and write the export folder. |
-| Toolbar Settings | Open the fal.ai key settings sheet. |
+| Toolbar Settings | Open Settings: model folders and the fal.ai key. |
 
 A press counts as a click rather than a pan when the pointer moves less than
 `MAX_CLICK_MOVEMENT_POINTS` (4 points). On release, the pan offset returns to where it started
@@ -81,5 +81,8 @@ them to a look-alike neighbour. If no layer is active, it prompts to pick one to
 - Welcome shows Open a picture…, three steps of the workflow, and model readiness
   (i-See-through, Segment Anything, Nano Banana key).
 - Drop a picture or `.peel` folder anywhere on the window to open it.
-- Settings has a secure fal.ai key field, Cancel and Save. Saving an empty field removes the
+- Settings has a Choose folder… button for each model kind, with the folder in use and
+  whether its files were found (or why not). Choosing a folder saves it and restarts the
+  engine worker; the buttons are off while a split, export or fill runs.
+- Settings has a secure fal.ai key field, Close and Save key. Saving an empty field removes the
   stored key.

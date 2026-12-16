@@ -4,7 +4,34 @@ members = ["app", "core", "tools/comment-lint"]
 
 [workspace.package]
 edition = "2024"
-license = "Apache-2.0"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+manual_filter_map = "deny"
+manual_find_map = "deny"
+filter_map_identity = "deny"
+map_flatten = "deny"
+redundant_clone = "deny"
+implicit_clone = "deny"
+unnecessary_to_owned = "deny"
+cast_lossless = "deny"
+as_underscore = "deny"
+ptr_as_ptr = "deny"
+disallowed_types = "deny"
+disallowed_names = "deny"
+too_many_arguments = "deny"
+fn_params_excessive_bools = "deny"
+unwrap_used = "deny"
+needless_pass_by_value = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+manual_let_else = "deny"
+redundant_closure_for_method_calls = "deny"
 
 [workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "5ceff9cc8bf3e7cce1610986cfce0f14e1dee549", features = ["native-file-dialog"] }

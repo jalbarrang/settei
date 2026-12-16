@@ -52,7 +52,7 @@ impl Rgba {
 pub fn load_picture(path: &Path) -> Result<Rgba, Error> {
     let mut decoder = ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
     let (width, height) = decoder.dimensions();
-    if width as u64 * height as u64 > MAX_PICTURE_PIXELS {
+    if u64::from(width) * u64::from(height) > MAX_PICTURE_PIXELS {
         return Err("pick a still picture of at most 20 million pixels".into());
     }
     let orientation = decoder.orientation()?;

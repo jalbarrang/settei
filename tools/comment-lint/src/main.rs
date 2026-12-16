@@ -1,3 +1,5 @@
+#![expect(clippy::print_stdout, reason = "a command-line tool reports its findings on stdout")]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 

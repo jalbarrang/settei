@@ -99,7 +99,7 @@ fn horizontal_pass_u8(src: &[u8], channels: usize, (width, height): (usize, usiz
             for c in 0..channels {
                 let mut sum = rounding;
                 for (k, &wk) in w.iter().enumerate() {
-                    sum += src[(y * width + t.first + k) * channels + c] as i64 * wk as i64;
+                    sum += i64::from(src[(y * width + t.first + k) * channels + c]) * i64::from(wk);
                 }
                 out[(y * new_width + x) * channels + c] = clip8(sum);
             }
@@ -118,7 +118,7 @@ fn vertical_pass_u8(src: &[u8], channels: usize, (width, height): (usize, usize)
             for c in 0..channels {
                 let mut sum = rounding;
                 for (k, &wk) in w.iter().enumerate() {
-                    sum += src[((t.first + k) * width + x) * channels + c] as i64 * wk as i64;
+                    sum += i64::from(src[((t.first + k) * width + x) * channels + c]) * i64::from(wk);
                 }
                 out[(y * width + x) * channels + c] = clip8(sum);
             }
@@ -160,7 +160,7 @@ fn resample_u8_channels(
 }
 
 fn multiply_div_255(a: u8, b: u8) -> u8 {
-    let t = a as u32 * b as u32 + 128;
+    let t = u32::from(a) * u32::from(b) + 128;
     (((t >> 8) + t) >> 8) as u8
 }
 
@@ -179,10 +179,10 @@ fn premultiply(rgba: &[u8]) -> Vec<u8> {
 
 fn unpremultiply(rgba: &mut [u8]) {
     for p in rgba.as_chunks_mut::<4>().0 {
-        let alpha = p[3] as u32;
+        let alpha = u32::from(p[3]);
         if alpha != 255 && alpha != 0 {
             for c in &mut p[..3] {
-                *c = ((255 * *c as u32) / alpha).min(255) as u8;
+                *c = ((255 * u32::from(*c)) / alpha).min(255) as u8;
             }
         }
     }
@@ -203,7 +203,7 @@ fn horizontal_pass_f32(src: &[f32], (width, height): (usize, usize), new_width: 
     for y in 0..height {
         for (x, t) in taps.iter().enumerate() {
             let row = &src[y * width + t.first..];
-            let sum: f64 = t.weights.iter().zip(row).map(|(w, &v)| w * v as f64).sum();
+            let sum: f64 = t.weights.iter().zip(row).map(|(w, &v)| w * f64::from(v)).sum();
             out[y * new_width + x] = sum as f32;
         }
     }
@@ -219,7 +219,7 @@ fn vertical_pass_f32(src: &[f32], (width, height): (usize, usize), new_height: u
                 .weights
                 .iter()
                 .enumerate()
-                .map(|(k, w)| w * src[(t.first + k) * width + x] as f64)
+                .map(|(k, w)| w * f64::from(src[(t.first + k) * width + x]))
                 .sum();
             out[y * width + x] = sum as f32;
         }

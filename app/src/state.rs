@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use rune::{Pixels, TextEdit, Waker};
 use peel_core::fill::FillOutcome;
 
-use crate::doc::{BrushMode, Doc, LayerId, LayerStackDirection, PixelRect};
+use crate::config::{ModelFolders, ModelKind};
+use crate::doc::{Brush, BrushMode, Doc, LayerId, LayerStackDirection, PixelRect};
 use crate::engine::{Engine, EngineReply, EngineRequest, EngineResult};
 use crate::render::{self, RenderLook, View};
 
@@ -34,8 +35,8 @@ pub enum SelectionChange {
 pub enum EngineState {
     Starting,
     Ready {
-        split_model_ready: bool,
-        segment_anything_ready: bool,
+        split_model: Result<(), String>,
+        segment_anything: Result<(), String>,
         fal_key_ready: bool,
     },
 }
@@ -115,6 +116,7 @@ pub struct State {
     pub settings_open: bool,
     pub fal_key_edit: TextEdit,
     pub has_fal_key: bool,
+    pub model_folders: ModelFolders,
 
     pub export_summary: Option<ExportInfo>,
     pub fill_layer_names: BTreeSet<String>,
@@ -153,6 +155,7 @@ impl Default for State {
             settings_open: false,
             fal_key_edit: TextEdit::default(),
             has_fal_key: false,
+            model_folders: ModelFolders::load(),
             export_summary: None,
             fill_layer_names: BTreeSet::new(),
             filled_folder: None,
@@ -185,7 +188,7 @@ impl State {
                 waker();
             }
         };
-        self.engine = Some(Engine::spawn(key, on_reply));
+        self.engine = Some(Engine::spawn(self.model_folders.clone(), key, on_reply));
         self.send_engine_request(EngineRequest::Hello, PendingJob::Hello);
         if let Some(project) = self.doc.as_ref().map(|doc| doc.dir.clone()) {
             self.send_engine_request(EngineRequest::Open { project }, PendingJob::OpenProject);
@@ -233,8 +236,8 @@ impl State {
 
     fn finish_job(&mut self, job: PendingJob, result: EngineResult) {
         match (job, result) {
-            (PendingJob::Hello, EngineResult::Hello { split_model_ready, segment_anything_ready, fal_key_ready }) => {
-                self.engine_state = EngineState::Ready { split_model_ready, segment_anything_ready, fal_key_ready };
+            (PendingJob::Hello, EngineResult::Hello { split_model, segment_anything, fal_key_ready }) => {
+                self.engine_state = EngineState::Ready { split_model, segment_anything, fal_key_ready };
             }
             (PendingJob::SplitProject { project_dir }, EngineResult::Split) => self.open_project(&project_dir),
             (PendingJob::OpenProject, EngineResult::Opened) => self.selection_model_ready = true,
@@ -500,7 +503,7 @@ impl State {
         let (Some(stroke), Some(active_layer), Some(doc)) = (self.active_stroke, self.active_layer, &mut self.doc) else {
             return;
         };
-        if let Some(region) = doc.brush(active_layer, stroke.mode, self.brush_radius, stroke.last_point, point) {
+        if let Some(region) = doc.brush(Brush { layer: active_layer, mode: stroke.mode, radius: self.brush_radius }, stroke.last_point, point) {
             self.redraw_region(region);
         }
         self.active_stroke = Some(ActiveStroke { last_point: point, mode: stroke.mode });
@@ -513,7 +516,7 @@ impl State {
     }
 
     pub fn undo(&mut self) {
-        if self.doc.as_mut().is_some_and(|doc| doc.undo()) {
+        if self.doc.as_mut().is_some_and(super::doc::Doc::undo) {
             if self
                 .active_layer
                 .is_some_and(|active_layer| self.doc.as_ref().and_then(|doc| doc.layer(active_layer)).is_none())
@@ -593,6 +596,18 @@ impl State {
         let tags: Vec<String> = self.fill_layer_names.iter().cloned().collect();
         self.working_message = Some("Asking Nano Banana".into());
         self.send_engine_request(EngineRequest::Fill { project: project_dir, tags }, PendingJob::FillHiddenParts);
+    }
+
+    pub fn use_model_folder(&mut self, kind: ModelKind, folder: PathBuf) {
+        self.model_folders.set(kind, folder);
+        if let Err(error) = self.model_folders.save() {
+            self.error_message = Some(format!("Could not save the model folder: {error}"));
+        }
+        self.start_engine();
+    }
+
+    pub fn models_ready(&self) -> bool {
+        matches!(self.engine_state, EngineState::Ready { split_model: Ok(()), segment_anything: Ok(()), .. })
     }
 
     pub fn save_fal_key(&mut self) {

@@ -92,8 +92,8 @@ pub fn drop_specks(layers: &mut [Layer]) {
 }
 
 fn mean_difference_below(a: &[u8], b: &[u8], limit: i32) -> bool {
-    let total: i32 = (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).sum();
-    (total as f64 / 3.0) < limit as f64
+    let total: i32 = (0..3).map(|c| (i32::from(a[c]) - i32::from(b[c])).abs()).sum();
+    (f64::from(total) / 3.0) < f64::from(limit)
 }
 
 pub fn fix_copies(layers: &mut [Layer]) -> Vec<String> {
@@ -133,8 +133,8 @@ fn saturation_and_value(rgb: &[u8]) -> (u8, u8) {
     if value == 0 {
         return (0, 0);
     }
-    let divisor = ((255u32 << 12) as f64 / value as f64).round() as u32;
-    let saturation = ((value - lowest) as u32 * divisor + (1 << 11)) >> 12;
+    let divisor = (f64::from(255u32 << 12) / f64::from(value)).round() as u32;
+    let saturation = (u32::from(value - lowest) * divisor + (1 << 11)) >> 12;
     (saturation.min(255) as u8, value)
 }
 
@@ -180,7 +180,7 @@ pub fn fill_holes(source: &Rgba, layers: &mut [Layer]) -> usize {
     if !holes.any() {
         return 0;
     }
-    let rgb = |i: usize| [source.pixels[i * 4] as f32, source.pixels[i * 4 + 1] as f32, source.pixels[i * 4 + 2] as f32];
+    let rgb = |i: usize| [f32::from(source.pixels[i * 4]), f32::from(source.pixels[i * 4 + 1]), f32::from(source.pixels[i * 4 + 2])];
     let mut best = vec![f32::INFINITY; width * height];
     let mut pick = vec![-1i32; width * height];
     for index in 0..layers.len() {
@@ -195,8 +195,8 @@ pub fn fill_holes(source: &Rgba, layers: &mut [Layer]) -> usize {
             }
             let (here, there) = (rgb(i), rgb(nearest.index[i]));
             let colour = ((here[0] - there[0]).abs() + (here[1] - there[1]).abs() + (here[2] - there[2]).abs()) / 3.0;
-            let score = colour as f64 + HOLE_DISTANCE_COST * nearest.distance[i];
-            if score < best[i] as f64 {
+            let score = f64::from(colour) + HOLE_DISTANCE_COST * nearest.distance[i];
+            if score < f64::from(best[i]) {
                 best[i] = score as f32;
                 pick[i] = index as i32;
             }

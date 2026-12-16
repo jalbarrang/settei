@@ -26,7 +26,7 @@ impl MarchQueue {
             bits = 0;
         }
         bits = if bits & 0x8000_0000 != 0 { !bits } else { bits | 0x8000_0000 };
-        let key = ((bits as u64) << 32) | self.next_order as u64;
+        let key = (u64::from(bits) << 32) | u64::from(self.next_order);
         self.next_order += 1;
         self.heap.push(Reverse((key, cell)));
     }
@@ -71,8 +71,15 @@ impl Grid {
     }
 }
 
-fn solve_pair(a11: f64, a22: f64, known11: bool, known22: bool) -> f32 {
-    let solution = match (known11, known22) {
+#[derive(Clone, Copy)]
+struct Neighbour {
+    time: f64,
+    known: bool,
+}
+
+fn solve_pair(first: Neighbour, second: Neighbour) -> f32 {
+    let (a11, a22) = (first.time, second.time);
+    let solution = match (first.known, second.known) {
         (true, true) => {
             let diff = a11 - a22;
             if diff.abs() >= 1.0 { 1.0 + a11.min(a22) } else { (a11 + a22 + (-diff).mul_add(diff, 2.0).sqrt()) * 0.5 }
@@ -85,15 +92,9 @@ fn solve_pair(a11: f64, a22: f64, known11: bool, known22: bool) -> f32 {
 }
 
 fn arrival_time(grid: &Grid, flags: &[u8], times: &[f32], i: usize, j: usize) -> f32 {
-    let time = |i: usize, j: usize| times[grid.at(i, j)] as f64;
-    let known = |i: usize, j: usize| flags[grid.at(i, j)] != INSIDE;
-    let (up, down, left, right) = ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1));
-    [
-        solve_pair(time(up.0, up.1), time(left.0, left.1), known(up.0, up.1), known(left.0, left.1)),
-        solve_pair(time(down.0, down.1), time(left.0, left.1), known(down.0, down.1), known(left.0, left.1)),
-        solve_pair(time(up.0, up.1), time(right.0, right.1), known(up.0, up.1), known(right.0, right.1)),
-        solve_pair(time(down.0, down.1), time(right.0, right.1), known(down.0, down.1), known(right.0, right.1)),
-    ]
+    let at = |i: usize, j: usize| Neighbour { time: f64::from(times[grid.at(i, j)]), known: flags[grid.at(i, j)] != INSIDE };
+    let (up, down, left, right) = (at(i - 1, j), at(i + 1, j), at(i, j - 1), at(i, j + 1));
+    [solve_pair(up, left), solve_pair(down, left), solve_pair(up, right), solve_pair(down, right)]
     .into_iter()
     .fold(f32::MAX, f32::min)
 }
@@ -150,7 +151,7 @@ impl Disk {
                 }
                 let (ry, rx) = (-dk as f32, -dl as f32);
                 let length = rx * rx + ry * ry;
-                weights[((dk + r) as usize) * side + (dl + r) as usize] = (1.0 / (length as f64 * (length as f64).sqrt())) as f32;
+                weights[((dk + r) as usize) * side + (dl + r) as usize] = (1.0 / (f64::from(length) * f64::from(length).sqrt())) as f32;
             }
         }
         Disk { range, half_widths, weights, direction_threshold: direction_threshold() }
@@ -165,16 +166,22 @@ impl Disk {
 
 fn direction_threshold() -> f32 {
     let mut result = 0.01f32;
-    while result as f64 > 0.01 {
+    while f64::from(result) > 0.01 {
         result = f32::from_bits(result.to_bits() - 1);
     }
-    while f32::from_bits(result.to_bits() + 1) as f64 <= 0.01 {
+    while f64::from(f32::from_bits(result.to_bits() + 1)) <= 0.01 {
         result = f32::from_bits(result.to_bits() + 1);
     }
     result
 }
 
-fn time_gradient(grid: &Grid, flags: &[u8], times: &[f32], i: usize, j: usize) -> (f32, f32) {
+struct Front<'a> {
+    grid: &'a Grid,
+    flags: &'a [u8],
+    times: &'a [f32],
+}
+
+fn time_gradient(&Front { grid, flags, times }: &Front, i: usize, j: usize) -> (f32, f32) {
     let known = |i: usize, j: usize| flags[grid.at(i, j)] != INSIDE;
     let t = |i: usize, j: usize| times[grid.at(i, j)];
     let gx = match (known(i, j + 1), known(i, j - 1)) {
@@ -199,12 +206,13 @@ struct Picture<'a> {
 
 impl Picture<'_> {
     fn value(&self, row: usize, column: usize, channel: usize) -> f32 {
-        self.rgb[(row * self.width + column) * 3 + channel] as f32
+        f32::from(self.rgb[(row * self.width + column) * 3 + channel])
     }
 }
 
-fn paint_cell(grid: &Grid, flags: &[u8], times: &[f32], picture: &mut Picture, disk: &Disk, (i, j): (usize, usize)) {
-    let gradient = time_gradient(grid, flags, times, i, j);
+fn paint_cell(front: &Front, picture: &mut Picture, disk: &Disk, (i, j): (usize, usize)) {
+    let gradient = time_gradient(front, i, j);
+    let &Front { grid, flags, times } = front;
     let range = disk.range;
     let t_here = times[grid.at(i, j)];
     let k_begin = i.saturating_sub(range).max(1);
@@ -214,8 +222,8 @@ fn paint_cell(grid: &Grid, flags: &[u8], times: &[f32], picture: &mut Picture, d
     let mut jy = [0f32; 3];
     let mut total = [TINY; 3];
     for k in k_begin..=k_end {
-        let km = k - 1 + (k == 1) as usize;
-        let kp = k - 1 - (k == grid.rows - 2) as usize;
+        let km = k - 1 + usize::from(k == 1);
+        let kp = k - 1 - usize::from(k == grid.rows - 2);
         let half = disk.half_widths[k + range - i];
         let l_begin = j.saturating_sub(half).max(1);
         let l_end = (j + half).min(grid.columns - 2);
@@ -229,14 +237,14 @@ fn paint_cell(grid: &Grid, flags: &[u8], times: &[f32], picture: &mut Picture, d
                 continue;
             }
             let rx = j as f32 - l as f32;
-            let level = (1.0 / (1.0f32 + (times[grid.at(k, l)] - t_here).abs()) as f64) as f32;
+            let level = (1.0 / f64::from(1.0f32 + (times[grid.at(k, l)] - t_here).abs())) as f32;
             let mut direction = rx.mul_add(gradient.0, ry_gy);
             if direction.abs() <= disk.direction_threshold {
                 direction = FLAT_DIRECTION;
             }
             let weight = (disk.weight(k as i64 - i as i64, l as i64 - j as i64) * level * direction).abs();
-            let lm = l - 1 + (l == 1) as usize;
-            let lp = l - 1 - (l == grid.columns - 2) as usize;
+            let lm = l - 1 + usize::from(l == 1);
+            let lp = l - 1 - usize::from(l == grid.columns - 2);
             let known = |a: usize, b: usize| flags[grid.at(a, b)] != INSIDE;
             for c in 0..3 {
                 let gx = match (known(k, l + 1), known(k, l - 1)) {
@@ -260,7 +268,7 @@ fn paint_cell(grid: &Grid, flags: &[u8], times: &[f32], picture: &mut Picture, d
     }
     for c in 0..3 {
         let value = intensity[c] / total[c] + (jx[c] + jy[c]) / (jx[c].mul_add(jx[c], jy[c] * jy[c]).sqrt() + TINY);
-        picture.rgb[((i - 1) * picture.width + j - 1) * 3 + c] = (value as f64 + OPENCV_ROUNDING_BIAS).round_ties_even().clamp(0.0, 255.0) as u8;
+        picture.rgb[((i - 1) * picture.width + j - 1) * 3 + c] = (f64::from(value) + OPENCV_ROUNDING_BIAS).round_ties_even().clamp(0.0, 255.0) as u8;
     }
 }
 
@@ -333,7 +341,7 @@ pub fn inpaint_telea(rgb: &mut [u8], width: usize, height: usize, unknown: &[boo
             if mask[neighbour] == INSIDE {
                 let time = arrival_time(&grid, &mask, &times, i, j);
                 times[neighbour] = time;
-                paint_cell(&grid, &mask, &times, &mut picture, &disk, (i, j));
+                paint_cell(&Front { grid: &grid, flags: &mask, times: &times }, &mut picture, &disk, (i, j));
                 mask[neighbour] = BAND;
                 queue.push(neighbour, time);
             }

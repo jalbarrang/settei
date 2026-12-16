@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, reason = "test helpers stop on a broken fixture")]
+
 use std::path::PathBuf;
 
 use peel_core::resample::{Filter, resize_f32, resize_rgba8};

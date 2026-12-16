@@ -27,14 +27,20 @@ panic inside a request becomes `Err(text)` for that request only; the worker kee
 
 ## Models
 
-Models live in `PEEL_MODELS` when set, otherwise `models/` next to the app's sources.
+The user chooses one folder per model kind in Settings (`app/src/config.rs` saves them in
+`settings.json`). Without a choice, Peel uses `i-see-through/` and `sam21-tiny/` inside
+`PEEL_MODELS`, or inside `models/` in the workspace.
 
-- `i-see-through/body.onnx`, `head.onnx`, `refiner.onnx`: the split. The depth model is not
-  used.
-- `sam21-tiny/sam2.1_hiera_tiny.encoder.onnx` and `.decoder.onnx`: click to select.
+- Split: `split::find_models` looks for `.onnx` files with `body`, `head` and `refiner` in
+  their names. The depth model is not used.
+- Click to select: `sam::find_models` looks for one `encoder` and one `decoder` file.
 
-`scripts/fetch-models.sh` downloads both and checks every SHA-256. Models run on the CPU
-through ONNX Runtime (the `ort` crate, which downloads the runtime library at build time).
+`onnx::find_model_file` searches the folder and its direct subfolders and refuses a missing
+or doubled match with a message. `onnx::load_checked_model` loads a model and checks its
+input and output names against an `Interface`, so a wrong file fails with "cannot be used as
+the … model: it has no input "src"". The Hello request only finds the files; the checks run
+when a model first loads. Models run on the CPU through ONNX Runtime (the `ort` crate, which
+downloads the runtime library at build time).
 
 ## Pictures without transparency
 

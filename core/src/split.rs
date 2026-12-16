@@ -1,10 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ort::session::Session;
 use ort::value::TensorRef;
 
 use crate::background::{is_opaque, remove_plain_background};
-use crate::onnx::{Error, default_threads, load_model};
+use crate::onnx::{Error, Interface, default_threads, find_model_file, load_checked_model};
 use crate::picture::Rgba;
 use crate::resample::{Filter, resize_f32, resize_rgba8};
 
@@ -20,7 +20,9 @@ pub const DRAW_ORDER: [&str; 24] = [
     "head", "ears", "earwear", "face", "nose", "mouth", "eyewhite", "irides", "eyelash", "eyebrow", "eyewear",
     "front hair", "headwear", "objects",
 ];
-pub const MODEL_FILES: [&str; 3] = ["body.onnx", "head.onnx", "refiner.onnx"];
+const BODY: Interface = Interface { model: "i-See-through body", inputs: &["src"], outputs: &[] };
+const HEAD: Interface = Interface { model: "i-See-through head", inputs: &["src"], outputs: &[] };
+const REFINER: Interface = Interface { model: "i-See-through refiner", inputs: &["tile_in"], outputs: &[] };
 
 const CANVAS_LONG_SIDE: f64 = 1024.0;
 const CANVAS_MARGIN: f64 = 0.02;
@@ -211,7 +213,7 @@ fn chw_from_rgba(picture: &Rgba) -> Vec<f32> {
     let mut out = vec![0f32; 4 * n];
     for (i, pixel) in picture.pixels.as_chunks::<4>().0.iter().enumerate() {
         for c in 0..4 {
-            out[c * n + i] = pixel[c] as f32 / 255.0;
+            out[c * n + i] = f32::from(pixel[c]) / 255.0;
         }
     }
     out
@@ -222,15 +224,15 @@ fn run_student(session: &mut Session, input: &Rgba, layer_count: usize) -> Resul
     let outputs = session.run(ort::inputs![
         "src" => TensorRef::from_array_view(([1usize, 4, input.height, input.width], &chw[..]))?
     ])?;
-    let (shape, data) = outputs[0].try_extract_tensor::<f32>()?;
+    let (shape, values) = outputs[0].try_extract_tensor::<f32>()?;
     let (height, width) = (shape[shape.len() - 2] as usize, shape[shape.len() - 1] as usize);
     let plane = 4 * width * height;
     Ok((0..layer_count)
-        .map(|k| Planes { width, height, data: data[k * plane..(k + 1) * plane].to_vec() })
+        .map(|k| Planes { width, height, data: values[k * plane..(k + 1) * plane].to_vec() })
         .collect())
 }
 
-fn head_crop_box(image_width: usize, image_height: usize, x: usize, y: usize, w: usize, h: usize) -> [usize; 4] {
+fn head_crop_box((image_width, image_height): (usize, usize), [x, y, w, h]: [usize; 4]) -> [usize; 4] {
     let (iw, ih, x, y, w, h) = (image_width as i64, image_height as i64, x as i64, y as i64, w as i64, h as i64);
     let (mut x1, mut y1, mut x2, mut y2) = (x, y, x + w, y + h);
     if w < iw / 2 {
@@ -267,12 +269,13 @@ fn coarse_layers(canvas: &Rgba, body: &mut Session, head: &mut Session) -> Resul
         let y_max = head_pixels.iter().map(|p| p.1).max().unwrap_or(0);
         let s = boxed.scale;
         let [x1, y1, x2, y2] = head_crop_box(
-            width,
-            height,
-            (x_min as f64 / s) as usize,
-            (y_min as f64 / s) as usize,
-            ((x_max + 1 - x_min) as f64 / s) as usize,
-            ((y_max + 1 - y_min) as f64 / s) as usize,
+            (width, height),
+            [
+                (x_min as f64 / s) as usize,
+                (y_min as f64 / s) as usize,
+                ((x_max + 1 - x_min) as f64 / s) as usize,
+                ((y_max + 1 - y_min) as f64 / s) as usize,
+            ],
         );
         let crop = canvas.crop(x1, y1, x2, y2);
         let side = crop.width.max(crop.height);
@@ -298,7 +301,14 @@ fn ramp(overlap: usize) -> Vec<f32> {
     (1..=overlap).map(|i| (i as f64 / steps as f64) as f32).collect()
 }
 
-fn feather(top: bool, bottom: bool, left: bool, right: bool) -> Vec<f32> {
+struct TileEdges {
+    top: bool,
+    bottom: bool,
+    left: bool,
+    right: bool,
+}
+
+fn feather(&TileEdges { top, bottom, left, right }: &TileEdges) -> Vec<f32> {
     let ramp = ramp(REFINER_OVERLAP);
     let edge = |first: bool, last: bool| {
         let mut w = vec![1f32; REFINER_TILE];
@@ -344,7 +354,7 @@ struct RefinerInputs<'a> {
     alpha_sum: &'a [f32],
 }
 
-fn refine_layer(session: &mut Session, inputs: RefinerInputs) -> Result<Planes, Error> {
+fn refine_layer(session: &mut Session, inputs: &RefinerInputs) -> Result<Planes, Error> {
     let (width, height) = (inputs.coarse.width, inputs.coarse.height);
     let (padded_width, padded_height) = (width.max(REFINER_TILE), height.max(REFINER_TILE));
     let pad = |plane: &[f32]| pad_edge(plane, width, height, padded_width, padded_height);
@@ -364,7 +374,12 @@ fn refine_layer(session: &mut Session, inputs: RefinerInputs) -> Result<Planes, 
     let mut tile = vec![0f32; REFINER_CHANNELS * tile_area];
     for (row_index, &y0) in rows.iter().enumerate() {
         for (column_index, &x0) in columns.iter().enumerate() {
-            let weight = feather(row_index == 0, row_index == rows.len() - 1, column_index == 0, column_index == columns.len() - 1);
+            let weight = feather(&TileEdges {
+                top: row_index == 0,
+                bottom: row_index == rows.len() - 1,
+                left: column_index == 0,
+                right: column_index == columns.len() - 1,
+            });
             let at = |ty: usize, tx: usize| (y0 + ty) * padded_width + x0 + tx;
             for ty in 0..REFINER_TILE {
                 for tx in 0..REFINER_TILE {
@@ -420,7 +435,7 @@ fn refine_layer(session: &mut Session, inputs: RefinerInputs) -> Result<Planes, 
 }
 
 fn is_close(a: f32, b: f32) -> bool {
-    (a as f64 - b as f64).abs() <= 1e-8 + 1e-5 * (b as f64).abs()
+    (f64::from(a) - f64::from(b)).abs() <= 1e-8 + 1e-5 * f64::from(b).abs()
 }
 
 fn refined_layers(refiner: &mut Session, source: &[f32], coarse: &[Planes]) -> Result<Vec<Planes>, Error> {
@@ -452,7 +467,7 @@ fn refined_layers(refiner: &mut Session, source: &[f32], coarse: &[Planes]) -> R
         } else {
             (0..n).map(|i| if is_close(top1[i], layer.alpha()[i]) { top2[i] } else { top1[i] }).collect()
         };
-        refined.push(refine_layer(refiner, RefinerInputs { source, coarse: layer, others_max: &others_max, alpha_sum: &alpha_sum })?);
+        refined.push(refine_layer(refiner, &RefinerInputs { source, coarse: layer, others_max: &others_max, alpha_sum: &alpha_sum })?);
     }
     Ok(refined)
 }
@@ -501,17 +516,28 @@ pub struct SplitModels {
     refiner: Session,
 }
 
-pub fn models_present(dir: &Path) -> bool {
-    MODEL_FILES.iter().all(|f| dir.join(f).exists())
+pub struct SplitFiles {
+    pub body: PathBuf,
+    pub head: PathBuf,
+    pub refiner: PathBuf,
+}
+
+pub fn find_models(folder: &Path) -> Result<SplitFiles, Error> {
+    Ok(SplitFiles {
+        body: find_model_file(folder, "body")?,
+        head: find_model_file(folder, "head")?,
+        refiner: find_model_file(folder, "refiner")?,
+    })
 }
 
 impl SplitModels {
-    pub fn load(dir: &Path) -> Result<SplitModels, Error> {
+    pub fn load(folder: &Path) -> Result<SplitModels, Error> {
+        let files = find_models(folder)?;
         let threads = default_threads();
         Ok(SplitModels {
-            body: load_model(&dir.join(MODEL_FILES[0]), threads)?,
-            head: load_model(&dir.join(MODEL_FILES[1]), threads)?,
-            refiner: load_model(&dir.join(MODEL_FILES[2]), threads)?,
+            body: load_checked_model(&files.body, &BODY, threads)?,
+            head: load_checked_model(&files.head, &HEAD, threads)?,
+            refiner: load_checked_model(&files.refiner, &REFINER, threads)?,
         })
     }
 }

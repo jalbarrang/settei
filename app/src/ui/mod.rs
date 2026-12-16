@@ -74,7 +74,7 @@ pub fn segment_button(key: &str, label: &str, selected: bool, t: &Theme) -> El {
 }
 
 pub fn segmented_control(key: &str, items: Vec<El>, t: &Theme) -> El {
-    items.into_iter().fold(row().key(key.to_string()).role("radiogroup").gap(2.0).padding(2.0).radius(radius::SM).fill(t.card), |row, item| row.child(item))
+    items.into_iter().fold(row().key(key.to_string()).role("radiogroup").gap(2.0).padding(2.0).radius(radius::SM).fill(t.card), rune::El::child)
 }
 
 pub fn format_count(n: impl Into<u64>) -> String {

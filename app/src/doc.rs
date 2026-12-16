@@ -77,6 +77,13 @@ impl PixelRect {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Brush {
+    pub layer: LayerId,
+    pub mode: BrushMode,
+    pub radius: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushMode {
     Paint,
@@ -110,7 +117,7 @@ impl Doc {
         if (width, height) != (meta.width, meta.height) || (owner_width, owner_height) != (width, height) {
             return Err(io::Error::other("source.png, owner.png and peel.json disagree on the size"));
         }
-        let owner_by_pixel = owner_bytes.iter().map(|&value| value as i16 - 1).collect();
+        let owner_by_pixel = owner_bytes.iter().map(|&value| i16::from(value) - 1).collect();
         Ok(Doc {
             dir: dir.to_owned(),
             image_path: meta.image_path,
@@ -203,15 +210,9 @@ impl Doc {
         true
     }
 
-    pub fn brush(
-        &mut self,
-        layer: LayerId,
-        mode: BrushMode,
-        radius: f32,
-        from: [f32; 2],
-        to: [f32; 2],
-    ) -> Option<PixelRect> {
-        let stamp_radius = radius.max(0.5);
+    pub fn brush(&mut self, brush: Brush, from: [f32; 2], to: [f32; 2]) -> Option<PixelRect> {
+        let stamp = Brush { radius: brush.radius.max(0.5), ..brush };
+        let stamp_radius = stamp.radius;
         let length = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
         let step_count = (length / (stamp_radius * 0.5)).ceil().max(1.0) as usize;
         let mut changed_bounds: Option<PixelRect> = None;
@@ -219,7 +220,7 @@ impl Doc {
             let progress = step as f32 / step_count as f32;
             let centre_x = from[0] + (to[0] - from[0]) * progress;
             let centre_y = from[1] + (to[1] - from[1]) * progress;
-            if let Some(bounds) = self.stamp(layer, mode, stamp_radius, centre_x, centre_y) {
+            if let Some(bounds) = self.stamp(stamp, [centre_x, centre_y]) {
                 changed_bounds = Some(match changed_bounds {
                     Some(existing) => existing.union(bounds),
                     None => bounds,
@@ -229,14 +230,7 @@ impl Doc {
         changed_bounds
     }
 
-    fn stamp(
-        &mut self,
-        layer: LayerId,
-        mode: BrushMode,
-        radius: f32,
-        centre_x: f32,
-        centre_y: f32,
-    ) -> Option<PixelRect> {
+    fn stamp(&mut self, Brush { layer, mode, radius }: Brush, [centre_x, centre_y]: [f32; 2]) -> Option<PixelRect> {
         let min_x = (centre_x - radius).floor().max(0.0) as u32;
         let min_y = (centre_y - radius).floor().max(0.0) as u32;
         let max_x = ((centre_x + radius).ceil() + 1.0).min(self.width as f32).max(0.0) as u32;
@@ -344,11 +338,11 @@ fn read_png_as(path: &Path, desired_colour: png::ColorType) -> io::Result<(u32, 
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(io::Error::other)?;
     let mut pixels = vec![0; reader.output_buffer_size().ok_or_else(|| io::Error::other("image too large"))?];
-    let info = reader.next_frame(&mut pixels).map_err(io::Error::other)?;
-    pixels.truncate(info.buffer_size());
-    let (width, height) = (info.width, info.height);
+    let frame = reader.next_frame(&mut pixels).map_err(io::Error::other)?;
+    pixels.truncate(frame.buffer_size());
+    let (width, height) = (frame.width, frame.height);
     let pixel_count = (width * height) as usize;
-    let converted = match (info.color_type, desired_colour) {
+    let converted = match (frame.color_type, desired_colour) {
         (actual, desired) if actual == desired => pixels,
         (png::ColorType::Rgb, png::ColorType::Rgba) => {
             pixels.chunks(3).flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255]).collect()
@@ -415,11 +409,11 @@ mod tests {
     fn the_brush_only_paints_visible_pixels_and_take_only_removes_its_own() {
         let mut doc = fixture_doc();
         let hair = doc.add_empty_layer("hair", None);
-        doc.brush(hair, BrushMode::Paint, 10.0, [2.0, 2.0], [2.0, 2.0]);
+        doc.brush(Brush { layer: hair, mode: BrushMode::Paint, radius: 10.0 }, [2.0, 2.0], [2.0, 2.0]);
         assert_eq!(doc.layer_pixel_counts()[hair as usize], 8, "the whole visible half, none of the transparent half");
-        doc.brush(0, BrushMode::Erase, 10.0, [2.0, 2.0], [2.0, 2.0]);
+        doc.brush(Brush { layer: 0, mode: BrushMode::Erase, radius: 10.0 }, [2.0, 2.0], [2.0, 2.0]);
         assert_eq!(doc.layer_pixel_counts()[hair as usize], 8, "taking out body pixels leaves hair alone");
-        doc.brush(hair, BrushMode::Erase, 0.5, [0.5, 0.5], [0.5, 0.5]);
+        doc.brush(Brush { layer: hair, mode: BrushMode::Erase, radius: 0.5 }, [0.5, 0.5], [0.5, 0.5]);
         assert_eq!(doc.unowned_visible_pixel_count(), 1);
     }
 
@@ -428,7 +422,7 @@ mod tests {
         let mut doc = fixture_doc();
         doc.source_rgba.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
         let id = doc.add_empty_layer("line", None);
-        doc.brush(id, BrushMode::Paint, 0.5, [0.5, 0.5], [3.5, 3.5]);
+        doc.brush(Brush { layer: id, mode: BrushMode::Paint, radius: 0.5 }, [0.5, 0.5], [3.5, 3.5]);
         for pixel in 0..4 {
             assert_eq!(doc.layer_at_pixel(pixel, pixel), Some(id), "diagonal pixel {pixel}");
         }

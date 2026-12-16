@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::align::{align_answer, warp_rgb};
@@ -65,7 +65,7 @@ fn prompt(tag: &str, others: &[&str], backdrop: &str) -> String {
 }
 
 fn distance(a: [u8; 3], b: [u8; 3]) -> f64 {
-    (0..3).map(|c| (a[c] as f64 - b[c] as f64).powi(2)).sum::<f64>().sqrt()
+    (0..3).map(|c| (f64::from(a[c]) - f64::from(b[c])).powi(2)).sum::<f64>().sqrt()
 }
 
 fn pick_backdrop(colours: &[[u8; 3]]) -> Backdrop {
@@ -95,18 +95,39 @@ impl HiddenPartPainter for NanoBanana {
     }
 }
 
+#[derive(Serialize)]
+struct EditRequest<'a> {
+    prompt: &'a str,
+    image_urls: [String; 1],
+    num_images: u8,
+    aspect_ratio: &'a str,
+    resolution: &'a str,
+    output_format: &'a str,
+    sync_mode: bool,
+}
+
+#[derive(Deserialize)]
+struct EditReply {
+    images: Vec<ReplyImage>,
+}
+
+#[derive(Deserialize)]
+struct ReplyImage {
+    url: String,
+}
+
 fn ask_nano_banana(fal_key: &str, prompt: &str, picture_png: &[u8]) -> Result<Vec<u8>, Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).https_only(true).build().into();
-    let body = serde_json::json!({
-        "prompt": prompt,
-        "image_urls": [format!("data:image/png;base64,{}", BASE64.encode(picture_png))],
-        "num_images": 1,
-        "aspect_ratio": "auto",
-        "resolution": "1K",
-        "output_format": "png",
-        "sync_mode": true,
-    });
-    let reply: serde_json::Value = agent
+    let body = EditRequest {
+        prompt,
+        image_urls: [format!("data:image/png;base64,{}", BASE64.encode(picture_png))],
+        num_images: 1,
+        aspect_ratio: "auto",
+        resolution: "1K",
+        output_format: "png",
+        sync_mode: true,
+    };
+    let reply: EditReply = agent
         .post(ENDPOINT)
         .header("Authorization", format!("Key {fal_key}"))
         .send_json(&body)?
@@ -114,10 +135,10 @@ fn ask_nano_banana(fal_key: &str, prompt: &str, picture_png: &[u8]) -> Result<Ve
         .with_config()
         .limit(MAX_RESPONSE_BYTES)
         .read_json()?;
-    let url = reply["images"][0]["url"].as_str().ok_or("fal.ai sent no image")?;
+    let url = reply.images.into_iter().next().ok_or("fal.ai sent no image")?.url;
     match url.split_once(";base64,") {
-        Some((_, data)) if url.starts_with("data:") => Ok(BASE64.decode(data)?),
-        _ => Ok(agent.get(url).call()?.body_mut().with_config().limit(MAX_RESPONSE_BYTES).read_to_vec()?),
+        Some((_, encoded)) if url.starts_with("data:") => Ok(BASE64.decode(encoded)?),
+        _ => Ok(agent.get(&url).call()?.body_mut().with_config().limit(MAX_RESPONSE_BYTES).read_to_vec()?),
     }
 }
 
@@ -167,8 +188,8 @@ fn on_backdrop(picture: &Rgba, backdrop: [u8; 3]) -> Vec<u8> {
         .pixels
         .as_chunks::<4>().0.iter()
         .flat_map(|p| {
-            let alpha = p[3] as f64 / 255.0;
-            [0, 1, 2].map(|c| (p[c] as f64 * alpha + backdrop[c] as f64 * (1.0 - alpha)) as u8)
+            let alpha = f64::from(p[3]) / 255.0;
+            [0, 1, 2].map(|c| (f64::from(p[c]) * alpha + f64::from(backdrop[c]) * (1.0 - alpha)) as u8)
         })
         .collect()
 }
