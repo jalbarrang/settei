@@ -64,7 +64,7 @@ itself on the first build.
 ```sh
 git clone https://github.com/jalbarrang/settei
 cd settei
-cargo run --release
+cargo run --release --bin settei
 ```
 
 The first build takes a few minutes. Then choose the model folders in Settings.
