@@ -1,0 +1,2 @@
+[alias]
+lint-comments = "run --package peel-comment-lint --"

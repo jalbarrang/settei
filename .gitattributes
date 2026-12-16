@@ -1,0 +1,12 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.psd binary
+*.onnx binary
+*.zip binary
+
+Cargo.lock linguist-generated=true
+engine/uv.lock linguist-generated=true

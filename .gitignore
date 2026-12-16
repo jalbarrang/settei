@@ -1,0 +1,8 @@
+/target
+/models/*
+!/models/.gitkeep
+/engine/.venv
+__pycache__/
+*.peel/
+*.egg-info/
+.DS_Store

@@ -1,0 +1,149 @@
+# Architecture
+
+Peel has two halves. The desktop app in `app/` is written in Rust with Rune and owns
+everything interactive: painting, selection display, undo, layout and input. The
+`peel-core` crate in `core/` owns the models and image processing; the app runs it on one
+worker thread and talks to it with typed requests (see [Engine](engine.md)).
+
+## Rust modules
+
+| Path | Responsibility |
+| --- | --- |
+| `app/src/main.rs` | Entry point, keyboard shortcuts, headless scenes, UI and engine tests. |
+| `app/src/state.rs` | All app state and every action the UI can take. Views only read state and call these actions. |
+| `app/src/doc.rs` | The editable document: picture, layers, owner map, brush, undo, project load/save. |
+| `app/src/render.rs` | Draws the canvas image from the document and the current view/look. |
+| `app/src/engine.rs` | Runs `peel-core` on a worker thread: typed requests in, progress and results out. |
+| `app/src/ui/mod.rs` | Shared view shell and reusable widget builders. One file per screen area. |
+| `app/src/ui/welcome.rs` | First screen: what Peel does, open button, model and engine status. |
+| `app/src/ui/toolbar.rs` | Top bar: tools, brush size, view, zoom, undo, settings, export. |
+| `app/src/ui/canvas.rs` | Picture display, pointer and gesture handling. |
+| `app/src/ui/sidebar.rs` | Right panel: layer list with buttons, export results, optional Nano Banana step. |
+| `app/src/ui/status.rs` | Bottom line: errors first, then progress, then pointer info and tool help. |
+| `app/src/ui/settings.rs` | Settings sheet for the fal.ai key, stored in the system keychain. |
+
+The Rust code follows the [comment policy](comment-policy.md): it has no comments, and
+intent is expressed through names, types and structure. This folder is the documentation.
+
+## Document model
+
+A `Doc` holds the picture as straight-alpha RGBA (`source_rgba`), one layer id per pixel
+(`owner_by_pixel`), and the layers ordered back to front. Each layer stores an id, a name
+and a `#rrggbb` colour used to tint it in the editor.
+
+- `owner_by_pixel` contains a layer id for owned pixels and `NO_LAYER` (`-1`, serialized as
+  `0` in `owner.png`) for unowned pixels.
+- A pixel is visible when its source alpha is above `VISIBLE_ALPHA_THRESHOLD` (`128`), which
+  matches `peel_core::project::VISIBLE_ALPHA`.
+- Painting and selecting only change the owner map. Export turns that map into layer
+  images at export.
+- Only visible pixels are ever owned. Visible pixels with no owner are shown in red in the
+  editor; export gives them to a look-alike neighbour.
+- `layer_pixel_counts()` reports owned pixel counts indexed by layer id.
+- `layer_at_pixel(x, y)` resolves a picture pixel to its owning layer, ignoring out-of-bounds
+  coordinates.
+- `record_undo_snapshot()` is called before every edit. The document keeps up to
+  `UNDO_HISTORY_LIMIT` (40) snapshots, each copying the owner map and layer list. `undo()`
+  restores the latest snapshot.
+- `has_unsaved_changes` marks edits since the last successful `save()`.
+
+### Brush
+
+`Doc::brush` paints a round brush from `from` to `to` in image pixels, stamping every half
+radius along the segment so fast strokes leave no gaps. `BrushMode::Paint` assigns visible
+pixels to the target layer. `BrushMode::Erase` only unowns pixels that already belong to
+that layer; pixels of other layers are untouched. Both return the bounding rectangle of the
+changed region, or `None` when nothing was touched.
+
+### Selection
+
+Segment Anything answers a click with a mask, delivered as a file and read into a
+`SelectionPiece`. Each piece records its click position, whether it adds to or removes from
+the selection, its pick index, and one mask flag per pixel. `rebuild_selection_mask()`
+applies pieces in order, then masks out non-visible pixels. A plain click replaces the
+selection; Shift adds a piece; Alt removes one. `assign_selection_to_active_layer()` moves
+selected visible pixels to the active layer.
+
+### Layers
+
+- `add_empty_layer(name, above)` creates a new empty layer just in front of `above`, or at
+  the front when `above` is `None`, and returns its id. Colours come from a 20-colour palette
+  by layer id.
+- `rename_layer` changes a layer's name and records undo only when the name actually changes.
+- `delete_layer` removes the layer and makes its pixels unowned.
+- `move_layer_in_stack(id, direction)` moves a layer one step toward the front or the back,
+  stopping at the ends.
+
+### Project persistence
+
+`Doc::open` reads `peel.json`, `source.png` and `owner.png`, validating that all three agree
+on image size. `Doc::save` writes `owner.png` and `peel.json` to temporary files beside the
+originals and renames them into place, so a crash never leaves a half-written file. See
+[Project format](project-format.md) for the file schema.
+
+## Rendering and view
+
+`render::render_region` paints a `PixelRect` `[x0, y0, x1, y1)` into an opaque RGBA buffer
+the size of the picture. Coordinates are half-open. The picture is drawn over a checkerboard
+with 8-pixel cells in two light greys, blending source RGB by source alpha.
+
+`RenderLook` controls the tint:
+
+| View | Meaning |
+| --- | --- |
+| `AllLayers` | Every visible pixel tinted with the colour of the layer that owns it. |
+| `ActiveLayer` | The active layer tinted with its colour; other layers dimmed toward the checkerboard. |
+| `PictureOnly` | The picture as it is, without ownership tinting. |
+
+In all tinted views, unowned visible pixels tint red (`UNOWNED_PIXEL_TINT`). The current
+Segment Anything selection tints cyan (`SELECTION_PIXEL_TINT`) over any view. Unowned
+pixels and selection overlays are drawn directly on the canvas buffer; `Pixels` keeps its own
+copy, and the app hands it only the rows that changed (`update_rects`).
+
+The canvas viewport converts between viewport points and picture pixels with `pan` and
+`zoom`. A 40-point total margin (20 points per side) is reserved when fitting the picture,
+clamped to `MIN_ZOOM` (0.1) and `MAX_ZOOM` (16.0). Zooming keeps the picture point under the
+pointer fixed.
+
+The brush outline is drawn as two rings, a dark one slightly outside and a light one on the
+radius, so it stays visible on any picture colour.
+
+## State and actions
+
+`State` owns the engine handle and channel, the current document, the render buffer and
+display image, tool/view settings, viewport transform, selection and stroke state, layer
+naming fields, settings sheet fields, and export/fill results.
+
+- `State::open_picture_or_project` opens an existing `.peel` folder, opens the
+  `<name>.peel/` sibling of a picture if it exists, or asks the engine to split the picture
+  into that folder for the first time.
+- `State::open_project` saves the project being left, loads the new one, resets selection,
+  export and fill state, starts drawing it, and asks the engine to open it.
+- `State::redraw_region` recomputes the look and updates the changed rectangle of the
+  display image; `redraw_all` redraws the full picture.
+- `State::is_busy` is true while a split, export or hidden-part fill is pending, which drives
+  disabled buttons.
+- Zoom, fit and brush-size controls share constants and methods so the toolbar and keyboard
+  produce the same result. Brush radius steps by a factor of 1.25 between 1.0 and 120.0.
+- `process_engine_replies` drains the engine channel and returns whether anything changed.
+  Replies are matched to `PendingJob` entries by request id, and `finish_job` matches each
+  job with its typed `EngineResult`.
+- `open_picture_or_project` sets a working message while splitting. Opening a project clears
+  stale export and fill results and resets SAM readiness until the engine replies.
+
+## UI structure
+
+All view functions take `&State` (and a `Theme`) and call state actions from event
+callbacks. Shared builders in `ui/mod.rs` supply consistent controls:
+
+- `button`: small text button; callers attach `.on_press(..)` only when it is enabled.
+- `primary_button`: the main action of an area, in the accent colour.
+- `segment_button` and `segmented_control`: one option of a segmented choice such as tools
+  or views.
+- `format_count`: thousands separators for pixel counts (`12,345`).
+- `label`, `heading`, `divider`: typographic helpers.
+
+The status bar always prioritises `error_message`, then `working_message`, then
+`notice_message`, and finally a tool hint. It can also show a dismiss button and the layer
+under the pointer. The settings sheet is an overlay with a modal scrim; the welcome screen
+shows engine startup state and model/key readiness.

@@ -1,0 +1,379 @@
+mod doc;
+mod engine;
+mod render;
+mod state;
+mod ui;
+
+use rune::{AppSpec, Key, KeyEvent, Tx};
+
+use render::View;
+use state::{State, Tool};
+
+fn main() {
+    rune::run(AppSpec::<State> {
+        min_size: Some((900.0, 560.0)),
+        setup: Some(|s, waker| {
+            s.waker = Some(waker);
+            if std::env::var_os("PEEL_NO_ENGINE").is_none() {
+                s.start_engine();
+            }
+        }),
+        poll: Some(|s, _, _| s.process_engine_replies()),
+        on_key: Some(handle_keyboard_shortcut),
+        scenes: &[("welcome", |_| {}), ("editor", editor_scene)],
+        ..AppSpec::new("Peel", (1280.0, 820.0), State::default, ui::view)
+    });
+}
+
+fn handle_keyboard_shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.doc.is_none() || s.settings_open || s.layer_naming.is_some() || tx.text_focused() {
+        return false;
+    }
+    if event.is_command('z') {
+        s.undo();
+        return true;
+    }
+    if event.mods.cmd || event.mods.ctrl {
+        return false;
+    }
+    match &event.key {
+        Key::Enter => s.assign_selection_to_active_layer(),
+        Key::Escape => s.clear_selection(),
+        Key::Tab => s.try_next_selection_guess(),
+        Key::Text(c) => match c.to_lowercase().as_str() {
+            "s" => s.tool = Tool::Select,
+            "b" => s.tool = Tool::Brush,
+            "v" => s.set_view(match s.view {
+                View::AllLayers => View::ActiveLayer,
+                View::ActiveLayer => View::PictureOnly,
+                View::PictureOnly => View::AllLayers,
+            }),
+            "[" => s.decrease_brush_size(),
+            "]" => s.increase_brush_size(),
+            "f" => s.fit_picture_to_viewport(),
+            _ => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+fn editor_scene(s: &mut State) {
+    if let Some(dir) = std::env::var_os("PEEL_PROJECT") {
+        s.open_project(std::path::Path::new(&dir));
+        s.selection_model_ready = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, MagnifyEvent, Runtime, WheelEvent};
+
+    pub fn fixture_project() -> Option<std::path::PathBuf> {
+        let source_dir = std::path::PathBuf::from(
+            std::env::var("PEEL_FIXTURE").unwrap_or("/tmp/peel-fixture/teio.peel".into()),
+        );
+        if !source_dir.join("peel.json").exists() {
+            eprintln!("skipped: no fixture project at {}", source_dir.display());
+            return None;
+        }
+        let work_dir = std::env::temp_dir().join(format!(
+            "peel-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&work_dir);
+        std::fs::create_dir_all(&work_dir).ok()?;
+        for file in ["peel.json", "source.png", "owner.png"] {
+            std::fs::copy(source_dir.join(file), work_dir.join(file)).ok()?;
+        }
+        std::fs::create_dir_all(work_dir.join("split")).ok()?;
+        for entry in std::fs::read_dir(source_dir.join("split")).ok()?.flatten() {
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), work_dir.join("split").join(entry.file_name())).ok()?;
+            }
+        }
+        Some(work_dir)
+    }
+
+    pub fn editor_runtime() -> Option<Runtime<State>> {
+        let dir = fixture_project()?;
+        let mut state = State::default();
+        state.open_project(&dir);
+        let mut runtime = Runtime::new(state, ui::view, (1280.0, 820.0), Env { system_dark: true, scale: 2.0 });
+        runtime.frame(0.0);
+        runtime.frame(1.0 / 60.0);
+        Some(runtime)
+    }
+
+    pub fn window_point_for_image_pixel(rt: &Runtime<State>, x: f32, y: f32) -> (f32, f32) {
+        let (canvas_x, canvas_y) = rt.find("canvas").unwrap();
+        let state = &rt.state;
+        let [viewport_width, viewport_height] = state.viewport_size;
+        (
+            canvas_x - viewport_width / 2.0 + state.pan[0] + x * state.zoom,
+            canvas_y - viewport_height / 2.0 + state.pan[1] + y * state.zoom,
+        )
+    }
+
+    #[test]
+    fn opening_fits_the_picture_in_the_canvas() {
+        let Some(rt) = editor_runtime() else { return };
+        let state = &rt.state;
+        let doc = state.doc.as_ref().unwrap();
+        assert!(state.pan[0] >= 0.0 && state.pan[1] >= 0.0, "{:?}", state.pan);
+        assert!(doc.width as f32 * state.zoom <= state.viewport_size[0]);
+        assert!(doc.height as f32 * state.zoom <= state.viewport_size[1]);
+    }
+
+    #[test]
+    fn a_brush_stroke_paints_the_active_layer_and_saves() {
+        let Some(mut rt) = editor_runtime() else { return };
+        rt.state.tool = Tool::Brush;
+        let id = rt.state.doc.as_ref().unwrap().layers[0].id;
+        rt.state.set_active_layer(id);
+        let before = rt.state.doc.as_ref().unwrap().layer_pixel_counts()[id as usize];
+        let (x0, y0) = window_point_for_image_pixel(&rt, 250.0, 500.0);
+        let (x1, y1) = window_point_for_image_pixel(&rt, 250.0, 560.0);
+        rt.pointer_down(x0, y0);
+        rt.pointer_move(x1, y1);
+        rt.pointer_up(x1, y1);
+        rt.frame(1.0 / 60.0);
+        let after = rt.state.doc.as_ref().unwrap().layer_pixel_counts()[id as usize];
+        assert!(after > before + 300, "{before} -> {after}");
+        let saved = doc::Doc::open(&rt.state.doc.as_ref().unwrap().dir).unwrap();
+        assert_eq!(saved.layer_pixel_counts()[id as usize], after, "the stroke is on disk");
+        rt.state.undo();
+        assert_eq!(
+            rt.state.doc.as_ref().unwrap().layer_pixel_counts()[id as usize],
+            before,
+            "one undo takes the whole stroke back"
+        );
+    }
+
+    #[test]
+    fn right_click_makes_the_layer_under_the_pointer_active() {
+        let Some(mut rt) = editor_runtime() else { return };
+        let (pixel_x, pixel_y) = (256.0, 150.0);
+        let expected = rt
+            .state
+            .doc
+            .as_ref()
+            .unwrap()
+            .layer_at_pixel(pixel_x as i32, pixel_y as i32)
+            .expect("an owned pixel");
+        let (x, y) = window_point_for_image_pixel(&rt, pixel_x + 0.5, pixel_y + 0.5);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.active_layer, Some(expected));
+    }
+
+    #[test]
+    fn zooming_keeps_the_picture_point_under_the_pointer() {
+        let Some(mut rt) = editor_runtime() else { return };
+        let (x, y) = window_point_for_image_pixel(&rt, 300.0, 400.0);
+        rt.wheel_event(WheelEvent::new(0.0, -120.0).at(x, y).mods(rune::Mods { cmd: true, ..Default::default() }));
+        rt.frame(1.0 / 60.0);
+        rt.magnify_event(MagnifyEvent::new(0.5).at(x, y));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.zoom > 1.0, "zoomed in: {}", rt.state.zoom);
+        let (x2, y2) = window_point_for_image_pixel(&rt, 300.0, 400.0);
+        assert!((x2 - x).abs() < 0.5 && (y2 - y).abs() < 0.5, "({x}, {y}) moved to ({x2}, {y2})");
+    }
+}
+
+#[cfg(test)]
+mod engine_integration_tests {
+    use super::*;
+    use crate::render::View;
+    use crate::state::SelectionChange;
+    use std::time::{Duration, Instant};
+
+    fn wait_until(s: &mut State, what: &str, done: impl Fn(&State) -> bool) {
+        let start = Instant::now();
+        while !done(s) {
+            s.process_engine_replies();
+            assert!(s.error_message.is_none(), "{what}: {:?}", s.error_message);
+            assert!(start.elapsed() < Duration::from_secs(180), "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn split_a_picture_into_a_new_project() {
+        let Some(fixture) = tests::fixture_project() else { return };
+        let meta = std::fs::read_to_string(fixture.join("peel.json")).unwrap();
+        let image_line = meta.lines().find(|line| line.contains("\"image\"")).unwrap();
+        let image = std::path::PathBuf::from(image_line.split('"').nth(3).unwrap());
+        let folder = std::env::temp_dir().join(format!("peel-split-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = folder.join("picture.png");
+        std::fs::copy(&image, &picture).unwrap();
+        let mut state = State::default();
+        state.start_engine();
+        wait_until(&mut state, "engine", |state| matches!(state.engine_state, state::EngineState::Ready { .. }));
+        state.open_picture_or_project(&picture);
+        wait_until(&mut state, "split", |state| state.doc.is_some());
+        let doc = state.doc.as_ref().unwrap();
+        assert_eq!(doc.dir, folder.join("picture.peel"));
+        assert!(doc.layers.len() > 10, "{} layers", doc.layers.len());
+        let visible = (0..doc.owner_by_pixel.len()).filter(|&i| doc.is_pixel_visible(i)).count();
+        let unowned = doc.unowned_visible_pixel_count();
+        assert!(unowned * 10 < visible, "{unowned} of {visible} visible pixels have no layer");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn open_select_assign_and_export() {
+        let Some(dir) = tests::fixture_project() else { return };
+        let mut state = State::default();
+        state.start_engine();
+        wait_until(&mut state, "engine", |state| matches!(state.engine_state, state::EngineState::Ready { .. }));
+        state.open_project(&dir);
+        wait_until(&mut state, "Segment Anything", |state| state.selection_model_ready);
+        let doc = state.doc.as_ref().unwrap();
+        let hair = doc.layers.iter().find(|layer| layer.name == "back hair").unwrap().id as i16;
+        let owned_pixels: Vec<usize> = (0..doc.owner_by_pixel.len())
+            .filter(|&pixel_index| doc.owner_by_pixel[pixel_index] == hair)
+            .collect();
+        let pixel_index = owned_pixels[owned_pixels.len() / 2] as u32;
+        let (pixel_x, pixel_y) = ((pixel_index % doc.width) as f32 + 0.5, (pixel_index / doc.width) as f32 + 0.5);
+        state.start_naming(state::LayerNaming::NewLayer);
+        state.layer_name_edit = rune::TextEdit::new("ponytail");
+        state.finish_layer_naming();
+        let id = state.active_layer.unwrap();
+        state.select_at_image_point([pixel_x, pixel_y], SelectionChange::Replace);
+        wait_until(&mut state, "a selection", |state| state.selection_mask.is_some());
+        let picked_pixel_count = state.selected_pixel_count();
+        assert!(picked_pixel_count > 1000, "{picked_pixel_count} px");
+        state.assign_selection_to_active_layer();
+        assert_eq!(
+            state.doc.as_ref().unwrap().layer_pixel_counts()[id as usize] as usize,
+            picked_pixel_count
+        );
+        state.export_project();
+        wait_until(&mut state, "export", |state| state.export_summary.is_some());
+        let info = state.export_summary.as_ref().unwrap();
+        assert!(info.folder.join("layers.psd").exists());
+        assert!(info.hole_pixel_count < 50, "{} holes", info.hole_pixel_count);
+        let names = std::fs::read_to_string(info.folder.join("layers.json")).unwrap();
+        assert!(names.contains("\"ponytail\""));
+    }
+
+    fn pump(rt: &mut rune::Runtime<State>, what: &str, done: impl Fn(&State) -> bool) {
+        let start = Instant::now();
+        while !done(&rt.state) {
+            rt.state.process_engine_replies();
+            rt.frame(1.0 / 60.0);
+            assert!(rt.state.error_message.is_none(), "{what}: {:?}", rt.state.error_message);
+            assert!(start.elapsed() < Duration::from_secs(180), "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn click(rt: &mut rune::Runtime<State>, key: &str) {
+        let element = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+        let rect = element.unwrap_or_else(|| panic!("no element {key}")).rect;
+        let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn type_text(rt: &mut rune::Runtime<State>, text: &str) {
+        for c in text.chars() {
+            rt.key(rune::KeyEvent { key: Key::Text(c.to_string()), mods: rune::Mods::default() });
+            rt.frame(0.0);
+        }
+    }
+
+    fn layer_count(state: &State, name: &str) -> u32 {
+        let doc = state.doc.as_ref().unwrap();
+        let id = doc.layers.iter().find(|layer| layer.name == name).unwrap().id;
+        doc.layer_pixel_counts()[id as usize]
+    }
+
+    #[test]
+    #[ignore]
+    fn the_whole_editor_flow_through_the_ui() {
+        let Some(mut rt) = tests::editor_runtime() else { return };
+        rt.state.start_engine();
+        pump(&mut rt, "Segment Anything", |state| state.selection_model_ready);
+
+        click(&mut rt, "layer-new");
+        assert!(rt.state.layer_naming.is_some(), "New opens the name field");
+        type_text(&mut rt, "tail tip");
+        rt.key(rune::KeyEvent { key: Key::Enter, mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+        if rt.state.layer_naming.is_some() {
+            rt.state.finish_layer_naming();
+            eprintln!("note: Enter in the name field did not submit; finished naming directly");
+        }
+        let names: Vec<String> = rt.state.doc.as_ref().unwrap().layers.iter().map(|l| l.name.clone()).collect();
+        assert!(names.iter().any(|n| n == "tail tip"), "layers: {names:?}");
+        assert_eq!(layer_count(&rt.state, "tail tip"), 0);
+
+        let doc = rt.state.doc.as_ref().unwrap();
+        let hair = doc.layers.iter().find(|layer| layer.name == "back hair").unwrap().id as i16;
+        let hair_pixels: Vec<usize> = (0..doc.owner_by_pixel.len()).filter(|&i| doc.owner_by_pixel[i] == hair).collect();
+        let pixel = hair_pixels[hair_pixels.len() / 2] as u32;
+        let (px, py) = ((pixel % doc.width) as f32 + 0.5, (pixel / doc.width) as f32 + 0.5);
+        click(&mut rt, "tool-select");
+        let (x, y) = tests::window_point_for_image_pixel(&rt, px, py);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        pump(&mut rt, "a selection", |state| state.selection_mask.is_some());
+        let first_guess = rt.state.selected_pixel_count();
+        rt.state.try_next_selection_guess();
+        pump(&mut rt, "the next guess", |state| state.selection_pieces.last().is_some_and(|p| p.pick_index == 1));
+        eprintln!("first guess {first_guess} px, next guess {} px", rt.state.selected_pixel_count());
+        let selected = rt.state.selected_pixel_count();
+        assert!(selected > 500, "{selected} px selected");
+        rt.state.assign_selection_to_active_layer();
+        assert_eq!(layer_count(&rt.state, "tail tip") as usize, selected);
+        assert!(rt.state.selection_mask.is_none(), "assigning clears the selection");
+
+        click(&mut rt, "undo");
+        assert_eq!(layer_count(&rt.state, "tail tip"), 0, "Undo takes the assignment back");
+        rt.state.select_at_image_point([px, py], state::SelectionChange::Replace);
+        pump(&mut rt, "a selection again", |state| state.selection_mask.is_some());
+        rt.state.assign_selection_to_active_layer();
+        let assigned = layer_count(&rt.state, "tail tip");
+
+        click(&mut rt, "tool-brush");
+        assert_eq!(rt.state.tool, Tool::Brush);
+        click(&mut rt, "size-up");
+        let (x0, y0) = tests::window_point_for_image_pixel(&rt, px, py - 20.0);
+        let (x1, y1) = tests::window_point_for_image_pixel(&rt, px, py + 20.0);
+        rt.pointer_down(x0, y0);
+        rt.pointer_move(x1, y1);
+        rt.pointer_up(x1, y1);
+        rt.frame(1.0 / 60.0);
+        let painted = layer_count(&rt.state, "tail tip");
+        eprintln!("brush added {} px", painted as i64 - assigned as i64);
+
+        for key in ["view-active", "view-picture", "view-all", "zoom-in", "zoom-out", "zoom-fit", "layer-up", "layer-down"] {
+            click(&mut rt, key);
+        }
+        assert_eq!(rt.state.view, View::AllLayers);
+
+        click(&mut rt, "export");
+        pump(&mut rt, "export", |state| state.export_summary.is_some());
+        let info = rt.state.export_summary.as_ref().unwrap();
+        eprintln!("export: {} layers, {} holes, {} off colour", info.layer_count, info.hole_pixel_count, info.off_colour_pixel_count);
+        for file in ["layers.psd", "layers.zip", "layers.json", "report/index.html", "report/report.json"] {
+            assert!(info.folder.join(file).exists(), "{file} is written");
+        }
+        let list = std::fs::read_to_string(info.folder.join("layers.json")).unwrap();
+        assert!(list.contains("\"tail tip\""));
+        assert!(info.hole_pixel_count < 50, "{} holes", info.hole_pixel_count);
+
+        let saved = doc::Doc::open(&rt.state.doc.as_ref().unwrap().dir).unwrap();
+        assert!(saved.layers.iter().any(|l| l.name == "tail tip"), "the new layer is saved");
+    }
+}

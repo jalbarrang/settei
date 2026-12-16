@@ -1,0 +1,110 @@
+# Engine
+
+The engine does the model and image work. It is the `peel-core` crate in `core/`, and the
+app runs it on one background thread (`app/src/engine.rs`). There is no Python or `uv` at
+run time.
+
+## Requests and replies
+
+`Engine::spawn(fal_key, wake)` starts the worker thread. The app sends typed requests with
+`Engine::send`, which returns a request id; the worker answers in order, one request at a
+time.
+
+| `EngineRequest` | What the worker does | `EngineResult` |
+| --- | --- | --- |
+| `Hello` | Checks which model files exist and whether a fal.ai key is set. | `Hello { split_model_ready, segment_anything_ready, fal_key_ready }` |
+| `Split { image, project }` | Loads i-See-through once, splits the picture, creates the project folder. | `Split` |
+| `Open { project }` | Loads Segment Anything once and encodes `source.png` on white. | `Opened` |
+| `Select { x, y, pick }` | Runs the Segment Anything decoder for one click. `pick` steps through its guesses. | `Selection { mask_by_pixel }` |
+| `Export { project }` | Builds layers from the owner map, cleans them up, writes `export/`. | `Exported(ExportSummary)` |
+| `Fill { project, tags }` | Paints hidden parts of the named export layers with Nano Banana, writes `filled/`. | `Filled(FillSummary)` |
+
+Replies arrive on `Engine::replies` as `EngineReply::Progress { text }` (status bar text)
+or `EngineReply::Done { request_id, result }`. Each reply calls the wake function so the UI
+redraws, and `State::process_engine_replies` drains the channel. `PendingJob` remembers why
+each request was sent, and `State::finish_job` matches the job with its result. An error or a
+panic inside a request becomes `Err(text)` for that request only; the worker keeps serving.
+
+## Models
+
+Models live in `PEEL_MODELS` when set, otherwise `models/` next to the app's sources.
+
+- `i-see-through/body.onnx`, `head.onnx`, `refiner.onnx`: the split. The depth model is not
+  used.
+- `sam21-tiny/sam2.1_hiera_tiny.encoder.onnx` and `.decoder.onnx`: click to select.
+
+`scripts/fetch-models.sh` downloads both and checks every SHA-256. Models run on the CPU
+through ONNX Runtime (the `ort` crate, which downloads the runtime library at build time).
+
+## Pictures without transparency
+
+i-See-through expects a cut-out character. When every pixel of a picture is opaque (most
+JPEGs), `background.rs` takes the median colour of the outer border. If at least 90% of the
+border is within 30 of that colour, it floods inward from the border through pixels close to
+it: closer than 24 becomes fully transparent, 24 to 48 fades in, and the flood stops at
+anything further. Otherwise the split stops with "Peel needs a picture with a transparent or
+plain one-colour background". Painting the background into layers was the old behaviour in
+both engines: 36% of the Teio JPEG canvas belonged to no layer.
+
+## peel-core modules
+
+| Module | What it does |
+| --- | --- |
+| `split.rs` | i-See-through: the model canvas, the body and head models, the refiner tiles, colours taken from the source. |
+| `background.rs` | Cuts a plain one-colour background out of a picture with no transparency, before the split. |
+| `sam.rs` | Segment Anything 2.1: encode once per picture, decode per click, rank the guesses. |
+| `project.rs` | Creates a project from a split, builds layer images from the owner map, runs the export. |
+| `cleanup.rs` | The export cleanup steps (see below). |
+| `report.rs` | Measures the export and writes `report/index.html` and `report.json`. |
+| `fill.rs` | Nano Banana: crop, backdrop, fal.ai call, answer cache, line-up, taking only hidden pixels. |
+| `align.rs` | Lines up a Nano Banana answer with the picture (scale, rotation, shift). |
+| `inpaint.rs` | OpenCV's Telea inpainting, ported line by line. |
+| `mask.rs` | Pixel masks: grow, shrink, close, open, fill holes, connected parts, nearest pixel. |
+| `resample.rs` | Pillow's resize (box, bilinear, Lanczos), byte-exact. |
+| `cv_resize.rs` | OpenCV's bilinear resize, used for the Segment Anything input. |
+| `psd.rs` | A small layered PSD writer (8-bit RGB with alpha, raw channel data). |
+| `picture.rs` | `Rgba` pictures, loading (PNG, JPEG, WebP, with EXIF rotation) and saving. |
+| `onnx.rs` | One ONNX Runtime environment per process and model loading. |
+
+## Export cleanup
+
+`project::export_project` runs these steps in order on the layer list, back to front:
+
+1. **Specks.** Drop loose bits under 60 px and under 10% of the layer.
+2. **Copies.** A back layer that repeats a front layer's paint gets its own colours
+   (inpainted) inside its own shape, and is cleared outside it.
+3. **Outlines.** Thin outline strokes next to a changed layer go to the layer whose colour
+   they border, so a moving part takes its outline along.
+4. **Holes.** Visible pixels no layer paints go to the nearby layer with the closest colour.
+5. **Underpaint.** Every layer is painted 6 px further under the layers in front, and layers
+   behind a changed layer are completed under it.
+6. **Specks** again.
+
+A layer counts as "changed" when the user added it or it gained more than 50 px.
+
+## Nano Banana fill
+
+For each chosen layer, `fill.rs`:
+
+1. Crops the picture around the layer (30% margin) and puts it on a flat backdrop colour the
+   layer does not use (magenta, green, blue or white).
+2. Asks Nano Banana Pro on fal.ai to remove everything except that layer and complete it.
+   The request uses `sync_mode`, so fal returns the image inline and does not keep it in its
+   request history. Answers are cached in `filled/nb/cache/` by a hash of the request, so
+   asking again for an unchanged layer costs nothing.
+3. Lines the answer up with the picture. `align.rs` searches scale (0.8 to 1.25), rotation
+   (±4°) and shift on a 1/8 size copy, then refines at 1/2 and full size, comparing grey
+   values on the pixels of the layer that are really seen. If the average difference is above
+   30, the layer is skipped.
+4. Under the layers in front, replaces the old guess with the answer, and drops it where the
+   answer is empty. Visible pixels are never changed.
+
+`HiddenPartPainter` is the trait for step 2. `NanoBanana { fal_key }` calls fal.ai; tests use
+a painter that returns saved answers.
+
+## fal.ai key
+
+The key is stored under the keychain service `dev.peel.fal`. Reading checks the keychain
+first, then `FAL_KEY`, then `FAL_API_KEY`, and ignores blank values. Writing an empty key
+deletes the keychain entry. The app gives the key to the worker thread when it starts, and
+saving a key in Settings restarts the worker. The key is only sent to fal.ai, over HTTPS.
