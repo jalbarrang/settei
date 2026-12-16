@@ -1,6 +1,6 @@
 """Write OpenCV Telea inpaint results, for core/tests/inpaint_parity.rs.
 
-    uv run --project engine python -I tools/parity/inpaint_vectors.py /tmp/peel-parity
+    uv run --project engine python -I tools/parity/inpaint_vectors.py /tmp/settei-parity
 """
 import json
 import sys

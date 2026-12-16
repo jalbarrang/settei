@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use peel_core::cv_resize::resize_linear_u8;
-use peel_core::sam::{PointLabel, Sam, find_models};
+use settei_core::cv_resize::resize_linear_u8;
+use settei_core::sam::{PointLabel, Sam, find_models};
 
 fn parity_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("PEEL_PARITY").unwrap_or("/tmp/peel-parity".into()));
+    let dir = PathBuf::from(std::env::var("SETTEI_PARITY").unwrap_or("/tmp/settei-parity".into()));
     dir.join("sam.json").exists().then_some(dir)
 }
 

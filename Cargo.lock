@@ -1723,38 +1723,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "peel"
-version = "0.1.0"
-dependencies = [
- "peel-core",
- "png",
- "rune",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "peel-comment-lint"
-version = "0.1.0"
-dependencies = [
- "rustc_lexer",
-]
-
-[[package]]
-name = "peel-core"
-version = "0.1.0"
-dependencies = [
- "base64",
- "image",
- "ort",
- "serde",
- "serde_json",
- "sha2",
- "ureq",
- "zip",
-]
-
-[[package]]
 name = "pem-rfc7468"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2593,6 +2561,38 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "settei"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "rune",
+ "serde",
+ "serde_json",
+ "settei-core",
+]
+
+[[package]]
+name = "settei-comment-lint"
+version = "0.1.0"
+dependencies = [
+ "rustc_lexer",
+]
+
+[[package]]
+name = "settei-core"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "image",
+ "ort",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "zip",
 ]
 
 [[package]]

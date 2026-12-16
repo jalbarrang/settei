@@ -98,7 +98,7 @@ wheels = [
 ]
 
 [[package]]
-name = "peel-engine"
+name = "settei-engine"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

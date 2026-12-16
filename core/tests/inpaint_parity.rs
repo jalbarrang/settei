@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use peel_core::inpaint::inpaint_telea;
+use settei_core::inpaint::inpaint_telea;
 
 fn parity_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("PEEL_PARITY").unwrap_or("/tmp/peel-parity".into()));
+    let dir = PathBuf::from(std::env::var("SETTEI_PARITY").unwrap_or("/tmp/settei-parity".into()));
     dir.join("inpaint.json").exists().then_some(dir)
 }
 

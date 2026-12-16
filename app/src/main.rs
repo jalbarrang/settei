@@ -15,14 +15,14 @@ fn main() {
         min_size: Some((900.0, 560.0)),
         setup: Some(|s, waker| {
             s.waker = Some(waker);
-            if std::env::var_os("PEEL_NO_ENGINE").is_none() {
+            if std::env::var_os("SETTEI_NO_ENGINE").is_none() {
                 s.start_engine();
             }
         }),
         poll: Some(|s, _, _| s.process_engine_replies()),
         on_key: Some(handle_keyboard_shortcut),
         scenes: &[("welcome", |_| {}), ("editor", editor_scene)],
-        ..AppSpec::new("Peel", (1280.0, 820.0), State::default, ui::view)
+        ..AppSpec::new("Settei", (1280.0, 820.0), State::default, ui::view)
     });
 }
 
@@ -60,7 +60,7 @@ fn handle_keyboard_shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
 }
 
 fn editor_scene(s: &mut State) {
-    if let Some(dir) = std::env::var_os("PEEL_PROJECT") {
+    if let Some(dir) = std::env::var_os("SETTEI_PROJECT") {
         s.open_project(std::path::Path::new(&dir));
         s.selection_model_ready = true;
     }
@@ -73,20 +73,20 @@ mod tests {
 
     pub fn fixture_project() -> Option<std::path::PathBuf> {
         let source_dir = std::path::PathBuf::from(
-            std::env::var("PEEL_FIXTURE").unwrap_or("/tmp/peel-fixture/teio.peel".into()),
+            std::env::var("SETTEI_FIXTURE").unwrap_or("/tmp/settei-fixture/teio.settei".into()),
         );
-        if !source_dir.join("peel.json").exists() {
+        if !source_dir.join("settei.json").exists() {
             eprintln!("skipped: no fixture project at {}", source_dir.display());
             return None;
         }
         let work_dir = std::env::temp_dir().join(format!(
-            "peel-test-{}-{:?}",
+            "settei-test-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
         let _ = std::fs::remove_dir_all(&work_dir);
         std::fs::create_dir_all(&work_dir).ok()?;
-        for file in ["peel.json", "source.png", "owner.png"] {
+        for file in ["settei.json", "source.png", "owner.png"] {
             std::fs::copy(source_dir.join(file), work_dir.join(file)).ok()?;
         }
         std::fs::create_dir_all(work_dir.join("split")).ok()?;
@@ -206,10 +206,10 @@ mod engine_integration_tests {
     #[ignore]
     fn split_a_picture_into_a_new_project() {
         let Some(fixture) = tests::fixture_project() else { return };
-        let meta = std::fs::read_to_string(fixture.join("peel.json")).unwrap();
+        let meta = std::fs::read_to_string(fixture.join("settei.json")).unwrap();
         let image_line = meta.lines().find(|line| line.contains("\"image\"")).unwrap();
         let image = std::path::PathBuf::from(image_line.split('"').nth(3).unwrap());
-        let folder = std::env::temp_dir().join(format!("peel-split-test-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("settei-split-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let picture = folder.join("picture.png");
         std::fs::copy(&image, &picture).unwrap();
@@ -219,7 +219,7 @@ mod engine_integration_tests {
         state.open_picture_or_project(&picture);
         wait_until(&mut state, "split", |state| state.doc.is_some());
         let doc = state.doc.as_ref().unwrap();
-        assert_eq!(doc.dir, folder.join("picture.peel"));
+        assert_eq!(doc.dir, folder.join("picture.settei"));
         assert!(doc.layers.len() > 10, "{} layers", doc.layers.len());
         let visible = (0..doc.owner_by_pixel.len()).filter(|&i| doc.is_pixel_visible(i)).count();
         let unowned = doc.unowned_visible_pixel_count();

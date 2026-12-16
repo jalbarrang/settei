@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use peel_core::align::{align_answer, warp_rgb};
-use peel_core::mask::Mask;
+use settei_core::align::{align_answer, warp_rgb};
+use settei_core::mask::Mask;
 
 fn parity_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("PEEL_PARITY").unwrap_or("/tmp/peel-parity".into()));
+    let dir = PathBuf::from(std::env::var("SETTEI_PARITY").unwrap_or("/tmp/settei-parity".into()));
     dir.join("align.json").exists().then_some(dir)
 }
 

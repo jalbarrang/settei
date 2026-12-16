@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use peel_core::{sam, split};
+use settei_core::{sam, split};
 
 fn folder_with(name: &str, files: &[&str]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("peel-models-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("settei-models-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for file in files {
         let path = dir.join(file);

@@ -2,12 +2,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use peel_core::fill::{FillSummary, NanoBanana, fill_hidden_parts};
-use peel_core::picture::load_picture;
-use peel_core::project::{ExportSummary, VISIBLE_ALPHA, create_project, export_project};
-use peel_core::sam::{PointLabel, Sam};
-use peel_core::split::{SplitModels, split_picture};
-use peel_core::{sam, split};
+use settei_core::fill::{FillSummary, NanoBanana, fill_hidden_parts};
+use settei_core::picture::load_picture;
+use settei_core::project::{ExportSummary, VISIBLE_ALPHA, create_project, export_project};
+use settei_core::sam::{PointLabel, Sam};
+use settei_core::split::{SplitModels, split_picture};
+use settei_core::{sam, split};
 
 use crate::config::{ModelFolders, ModelKind};
 

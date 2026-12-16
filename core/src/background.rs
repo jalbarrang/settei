@@ -36,7 +36,7 @@ pub fn remove_plain_background(picture: &Rgba) -> Result<Rgba, Error> {
     let backdrop = median_colour(picture, &border);
     let matching = border.iter().filter(|&&i| distance(rgb(picture, i), backdrop) < BORDER_MATCH_DISTANCE).count();
     if (matching as f64) < PLAIN_BORDER_SHARE * border.len() as f64 {
-        return Err("Peel needs a picture with a transparent or plain one-colour background. \
+        return Err("Settei needs a picture with a transparent or plain one-colour background. \
                     Cut the character out first and save it as a PNG."
             .into());
     }

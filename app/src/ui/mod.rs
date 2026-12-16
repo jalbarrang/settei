@@ -37,11 +37,11 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
 
 pub fn open_file_dialog(tx: &mut Tx) {
     let options = FileDialogOptions {
-        title: "Open a picture or a Peel project".into(),
+        title: "Open a picture or a Settei project".into(),
         allow_directories: true,
         ..Default::default()
     }
-    .filter("Pictures and projects", &["png", "jpg", "jpeg", "webp", "peel"]);
+    .filter("Pictures and projects", &["png", "jpg", "jpeg", "webp", "settei"]);
     tx.open_file(options, |s: &mut State, result, _| match result {
         Ok(Some(path)) => s.open_picture_or_project(&path),
         Ok(None) => {}

@@ -7,7 +7,7 @@
 - Every Rune dependency line in `Cargo.toml` must use the same git URL and `rev`, and the
   `[patch.crates-io]` list for `wgpu`, `wgpu-hal` and `naga` must match Rune's own root
   `Cargo.toml` at that revision.
-- `[profile.dev.package."*"] opt-level = 2` and the same for `peel-core` keep pixel loops,
+- `[profile.dev.package."*"] opt-level = 2` and the same for `settei-core` keep pixel loops,
   the models and Rune fast in debug builds.
 - `ort` is pinned to `=2.0.0-rc.15`. It downloads the ONNX Runtime library for your platform
   at build time.
@@ -36,24 +36,24 @@ The linter also runs as part of `cargo test --workspace` through the
 
 | Variable | Purpose |
 | --- | --- |
-| `PEEL_PROJECT` | Project folder used by the headless `editor` scene. |
-| `PEEL_NO_ENGINE` | Set to any value to skip starting the engine worker (for snapshots and UI-only runs). |
-| `PEEL_FIXTURE` | Fixture project for UI tests; defaults to `/tmp/peel-fixture/teio.peel`. |
-| `PEEL_MODELS` | Default model directory when no folder is chosen in Settings; defaults to `models/` in the workspace. |
-| `PEEL_SETTINGS_DIR` | Folder for `settings.json`; defaults to the platform's app settings folder. |
-| `PEEL_PARITY` | Folder with the Python reference results for the parity tests; defaults to `/tmp/peel-parity`. |
+| `SETTEI_PROJECT` | Project folder used by the headless `editor` scene. |
+| `SETTEI_NO_ENGINE` | Set to any value to skip starting the engine worker (for snapshots and UI-only runs). |
+| `SETTEI_FIXTURE` | Fixture project for UI tests; defaults to `/tmp/settei-fixture/teio.settei`. |
+| `SETTEI_MODELS` | Default model directory when no folder is chosen in Settings; defaults to `models/` in the workspace. |
+| `SETTEI_SETTINGS_DIR` | Folder for `settings.json`; defaults to the platform's app settings folder. |
+| `SETTEI_PARITY` | Folder with the Python reference results for the parity tests; defaults to `/tmp/settei-parity`. |
 | `FAL_KEY` / `FAL_API_KEY` | fal.ai key fallback when the keychain has no saved key. |
 
 ## Headless snapshots
 
-The `editor` scene opens the project in `PEEL_PROJECT` and marks Segment Anything ready
+The `editor` scene opens the project in `SETTEI_PROJECT` and marks Segment Anything ready
 without starting the engine:
 
 ```sh
-PEEL_NO_ENGINE=1 PEEL_PROJECT=<dir> cargo run -- --snap out.png --scene editor
+SETTEI_NO_ENGINE=1 SETTEI_PROJECT=<dir> cargo run -- --snap out.png --scene editor
 ```
 
-The `welcome` scene is also available. `cargo run -p peel -- --snap out.png --scene editor`
+The `welcome` scene is also available. `cargo run -p settei -- --snap out.png --scene editor`
 is equivalent.
 
 ## Tests
@@ -63,8 +63,8 @@ is equivalent.
   pixels and layers, and layer restacking stopping at the ends. Its 4x4 fixture has the left
   half visible, the right half transparent, and layer 0 owning everything visible.
 - `app/src/main.rs` UI tests run on a copy of a fixture project without an engine. The
-  fixture is any project made by Peel at `PEEL_FIXTURE` (default
-  `/tmp/peel-fixture/teio.peel`), made by opening a picture in Peel once. If the fixture is
+  fixture is any project made by Settei at `SETTEI_FIXTURE` (default
+  `/tmp/settei-fixture/teio.settei`), made by opening a picture in Settei once. If the fixture is
   missing, tests print a skip message and return. Tests cover opening/fitting, brush strokes
   saving and undoing as one edit, right-click layer picking, and zoom keeping the picture
   point under the pointer. The window point helper maps picture pixel coordinates to window
@@ -80,19 +80,19 @@ is equivalent.
 
 ## Parity with the Python engine
 
-`peel-core` is a port of the Python engine in `engine/`. The tests in `core/tests/` compare
+`settei-core` is a port of the Python engine in `engine/`. The tests in `core/tests/` compare
 the two on real data. Each test reads reference results that a script in `tools/parity/`
 writes, and skips with a message when they are missing.
 
 ```sh
-P=/tmp/peel-parity
+P=/tmp/settei-parity
 uv run --project engine python -I tools/parity/resize_vectors.py $P
-uv run --project engine python -I tools/parity/split_vectors.py /tmp/peel-fixture/teio.peel $P
-uv run --project engine python -I tools/parity/sam_vectors.py /tmp/peel-fixture/teio.peel $P
+uv run --project engine python -I tools/parity/split_vectors.py /tmp/settei-fixture/teio.settei $P
+uv run --project engine python -I tools/parity/sam_vectors.py /tmp/settei-fixture/teio.settei $P
 uv run --project engine python -I tools/parity/inpaint_vectors.py $P
-uv run --project engine python -I tools/parity/export_vectors.py /tmp/peel-fixture/teio.peel $P
+uv run --project engine python -I tools/parity/export_vectors.py /tmp/settei-fixture/teio.settei $P
 uv run --project engine python -I tools/parity/align_vectors.py LAYERS_DIR NB_DIR $P "back hair" topwear
-cargo test -p peel-core --release -- --include-ignored --nocapture
+cargo test -p settei-core --release -- --include-ignored --nocapture
 ```
 
 `inpaint_vectors.py` needs `split_vectors.py` first. `align_vectors.py` uses a layer folder
@@ -121,7 +121,7 @@ lives in `docs/`, not in the source. See [Comment policy](comment-policy.md).
 
 The linter is `tools/comment-lint`:
 
-- `cargo lint-comments` builds and runs `peel-comment-lint` against the workspace root.
+- `cargo lint-comments` builds and runs `settei-comment-lint` against the workspace root.
 - It uses `rustc_lexer` to tokenize every `.rs` file (skipping `target/`, `.git/`,
   `node_modules/`, `.venv/` and `__pycache__/`) and reports any `LineComment` or
   `BlockComment` token as `path:line:column: remove this line/block comment`.

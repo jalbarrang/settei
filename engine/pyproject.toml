@@ -1,7 +1,7 @@
 [project]
-name = "peel-engine"
+name = "settei-engine"
 version = "0.1.0"
-description = "Model work for the Peel app: i-See-through split, Segment Anything, cleanup, Nano Banana fill"
+description = "Model work for the Settei app: i-See-through split, Segment Anything, cleanup, Nano Banana fill"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy==2.5.5",
@@ -10,7 +10,7 @@ dependencies = [
     "opencv-python-headless==5.1.0.95",
     "psd-tools==1.27.0",
     "onnxruntime==1.32.0",
-    # i-See-through CLI (Apache 2.0), pinned to the commit Peel was tested with.
+    # i-See-through CLI (Apache 2.0), pinned to the commit Settei was tested with.
     "i-seethrough @ git+https://github.com/atemoyacode-sudo/i-See-through@8c8d874b26ef9a81c618a65b2dd6b388ed491c45",
 ]
 
@@ -19,4 +19,4 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["peel_engine"]
+packages = ["settei_engine"]

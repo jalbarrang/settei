@@ -2,14 +2,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use rune::{Pixels, TextEdit, Waker};
-use peel_core::fill::FillOutcome;
+use settei_core::fill::FillOutcome;
 
 use crate::config::{ModelFolders, ModelKind};
 use crate::doc::{Brush, BrushMode, Doc, LayerId, LayerStackDirection, PixelRect};
 use crate::engine::{Engine, EngineReply, EngineRequest, EngineResult};
 use crate::render::{self, RenderLook, View};
 
-pub const KEYCHAIN_SERVICE_NAME: &str = "dev.peel.fal";
+pub const KEYCHAIN_SERVICE_NAME: &str = "dev.settei.fal";
 pub const MIN_ZOOM: f32 = 0.1;
 pub const MAX_ZOOM: f32 = 16.0;
 const ZOOM_STEP_FACTOR: f32 = 1.25;
@@ -286,11 +286,11 @@ impl State {
 
     pub fn open_picture_or_project(&mut self, path: &Path) {
         self.error_message = None;
-        if path.join("peel.json").exists() {
+        if path.join("settei.json").exists() {
             return self.open_project(path);
         }
-        let project_dir = path.with_extension("peel");
-        if project_dir.join("peel.json").exists() {
+        let project_dir = path.with_extension("settei");
+        if project_dir.join("settei.json").exists() {
             return self.open_project(&project_dir);
         }
         if self.engine.is_none() {

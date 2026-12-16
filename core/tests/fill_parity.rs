@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use peel_core::cleanup::solid;
-use peel_core::fill::{FillOutcome, HiddenPartPainter, fill_hidden_parts};
-use peel_core::onnx::Error;
-use peel_core::project::load_layer_folder;
+use settei_core::cleanup::solid;
+use settei_core::fill::{FillOutcome, HiddenPartPainter, fill_hidden_parts};
+use settei_core::onnx::Error;
+use settei_core::project::load_layer_folder;
 
 struct SavedAnswers {
     folder: PathBuf,
@@ -29,7 +29,7 @@ fn rudolf() -> Option<(PathBuf, PathBuf, PathBuf)> {
 #[test]
 fn fill_with_saved_answers_stays_close_to_python_fill() {
     let Some((clean, python, answers)) = rudolf() else { return eprintln!("skipped: needs the saved Rudolf Nano Banana run") };
-    let project = std::env::temp_dir().join(format!("peel-fill-parity-{}.peel", std::process::id()));
+    let project = std::env::temp_dir().join(format!("settei-fill-parity-{}.settei", std::process::id()));
     std::fs::create_dir_all(project.join("export")).unwrap();
     for file in ["layers.json", "layers.zip"] {
         std::fs::copy(clean.join(file), project.join("export").join(file)).unwrap();

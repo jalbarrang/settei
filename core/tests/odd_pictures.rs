@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use peel_core::picture::{Rgba, load_picture, save_png};
-use peel_core::split::{SplitModels, model_canvas, find_models, split_picture};
+use settei_core::picture::{Rgba, load_picture, save_png};
+use settei_core::split::{SplitModels, model_canvas, find_models, split_picture};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("peel-odd-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("settei-odd-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -37,7 +37,7 @@ fn a_busy_opaque_background_is_refused_with_a_clear_message() {
     for (i, p) in picture.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         *p = [(i * 37 % 256) as u8, (i * 91 % 256) as u8, (i * 53 % 256) as u8, 255];
     }
-    let error = peel_core::background::remove_plain_background(&picture).unwrap_err().to_string();
+    let error = settei_core::background::remove_plain_background(&picture).unwrap_err().to_string();
     assert!(error.contains("plain"), "{error}");
 }
 
@@ -65,7 +65,7 @@ fn an_opaque_jpeg_splits_with_its_background_cut() {
     let split = split_picture(&mut models, &loaded).unwrap();
     let tags: Vec<&str> = split.layers.iter().map(|(t, _)| t.as_str()).collect();
     eprintln!("canvas {:?}, layers {tags:?}", split.canvas.size());
-    let owners = peel_core::cleanup::owners(&split.layers);
+    let owners = settei_core::cleanup::owners(&split.layers);
     let visible = (0..split.canvas.pixel_count()).filter(|&i| split.canvas.alpha(i) > 128).count();
     let unowned = (0..owners.len()).filter(|&i| owners[i] < 0 && split.canvas.alpha(i) > 128).count();
     eprintln!("{unowned} of {visible} visible pixels belong to no layer");

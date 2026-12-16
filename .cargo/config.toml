@@ -1,2 +1,2 @@
 [alias]
-lint-comments = "run --package peel-comment-lint --"
+lint-comments = "run --package settei-comment-lint --"

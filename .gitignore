@@ -3,6 +3,6 @@
 !/models/.gitkeep
 /engine/.venv
 __pycache__/
-*.peel/
+*.settei/
 *.egg-info/
 .DS_Store

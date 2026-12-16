@@ -1,12 +1,12 @@
 # Project format
 
-A Peel project is a folder next to the source picture: opening `teio.png` creates
-`teio.peel/` beside it the first time. Opening the picture again, or opening the folder
+A Settei project is a folder next to the source picture: opening `teio.png` creates
+`teio.settei/` beside it the first time. Opening the picture again, or opening the folder
 directly, reopens the existing project. Edits save as you go.
 
 ```
-teio.peel/
-├── peel.json     layers (id, name, colour), back to front
+teio.settei/
+├── settei.json     layers (id, name, colour), back to front
 ├── source.png    the picture at the model's size (straight-alpha RGBA)
 ├── owner.png     which layer owns each pixel (layer id + 1, 0 = nobody)
 ├── split/        raw i-See-through output
@@ -16,7 +16,7 @@ teio.peel/
 
 ## Files
 
-- **`peel.json`** has this schema:
+- **`settei.json`** has this schema:
 
   ```json
   {
@@ -33,11 +33,11 @@ teio.peel/
 
   `layers` is ordered back to front. `id` is a `u16` layer id; `next_id` is the next unused
   id. `colour` is `#rrggbb`, the tint used for that layer in the editor. The Rust side reads
-  and writes `peel.json` and `owner.png`; `peel-core` writes the remaining files.
+  and writes `settei.json` and `owner.png`; `settei-core` writes the remaining files.
 
 - **`source.png`** is the picture at the model's canvas size in straight-alpha RGBA. A
   pixel is visible when its alpha is above `VISIBLE_ALPHA_THRESHOLD` (128), matching
-  `peel_core::project::VISIBLE_ALPHA`.
+  `settei_core::project::VISIBLE_ALPHA`.
 
 - **`owner.png`** is an 8-bit grayscale image the same size as `source.png`. Each byte is
   layer id + 1 for the owning layer, or 0 for no layer. The Rust document uses `-1`
@@ -46,7 +46,7 @@ teio.peel/
 - **`split/`** is the raw i-See-through output, kept so export can rebuild layer images:
   `layers.json` (the non-empty layers, back to front), `src_img.png` (the model canvas) and
   `layers/<tag>.png`. Projects made by the old Python engine keep the same `layers.json`
-  next to a `layers.zip`; `peel-core` reads both.
+  next to a `layers.zip`; `settei-core` reads both.
 
 - **`export/`** contains cleaned `layers.psd`, `layers.zip`, `layers.json`, and `report/`
   (`index.html` with one tile per layer, `tiles/` and `report.json`). The sidebar shows layer
@@ -59,9 +59,9 @@ teio.peel/
 
 ## Loading and saving
 
-`Doc::open` reads `peel.json`, `source.png` and `owner.png` and rejects a project whose
+`Doc::open` reads `settei.json`, `source.png` and `owner.png` and rejects a project whose
 files disagree on dimensions. `Doc::save` writes both files through temporary files
-(`.owner.png.tmp` and `.peel.json.tmp`) and renames them into place, so a crash never
+(`.owner.png.tmp` and `.settei.json.tmp`) and renames them into place, so a crash never
 leaves a half-written file.
 
 The app records unsaved edits with `has_unsaved_changes`. It saves on brush release, after
@@ -69,7 +69,7 @@ selection assignment, layer edits, undo, export, and before opening another proj
 
 ## Ownership and export
 
-Painting and selecting only change the owner map. At export `peel-core` turns the owner map
+Painting and selecting only change the owner map. At export `settei-core` turns the owner map
 into layer images (`core/src/project.rs`): each model layer keeps its hidden
 paint but loses pixels it showed and no longer owns, and pixels now owned by a layer in
 front are cleared. Cleanup moves outlines with their parts, fills holes, and underpaints so

@@ -13,14 +13,14 @@ pub fn view(s: &State, t: &Theme) -> El {
         open
     };
     let steps = col().gap(6.0)
-        .child(step("1", "Peel splits the character into layers (hair, face, clothes…) on your computer.", t))
+        .child(step("1", "Settei splits the character into layers (hair, face, clothes…) on your computer.", t))
         .child(step("2", "Click a part to select it, or paint, to fix what went to the wrong layer.", t))
         .child(step("3", "Export a PSD. Optionally, Nano Banana paints the parts hidden behind other layers.", t));
     let card = col().key("welcome").w(460.0).padding(28.0).gap(18.0).radius(radius::LG).fill(t.card).border(1.0, t.card_border)
-        .child(text("Peel").font(TextStyle::new(26.0, 650.0)).color(t.text))
+        .child(text("Settei").font(TextStyle::new(26.0, 650.0)).color(t.text))
         .child(text("One illustration in, editable layers out.").font(type_::BODY).color(t.text_secondary))
         .child(steps)
-        .child(row().gap(10.0).items_center().child(open).child(label("or drop a picture or a .peel folder here", t)))
+        .child(row().gap(10.0).items_center().child(open).child(label("or drop a picture or a .settei folder here", t)))
         .child(models(s, t));
     col().w_full().grow(1.0).center().child(card)
 }

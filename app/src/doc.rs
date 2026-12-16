@@ -111,11 +111,11 @@ pub struct Doc {
 
 impl Doc {
     pub fn open(dir: &Path) -> io::Result<Doc> {
-        let meta: ProjectMeta = serde_json::from_slice(&std::fs::read(dir.join("peel.json"))?).map_err(io::Error::other)?;
+        let meta: ProjectMeta = serde_json::from_slice(&std::fs::read(dir.join("settei.json"))?).map_err(io::Error::other)?;
         let (width, height, source_rgba) = read_png_as(&dir.join("source.png"), png::ColorType::Rgba)?;
         let (owner_width, owner_height, owner_bytes) = read_png_as(&dir.join("owner.png"), png::ColorType::Grayscale)?;
         if (width, height) != (meta.width, meta.height) || (owner_width, owner_height) != (width, height) {
-            return Err(io::Error::other("source.png, owner.png and peel.json disagree on the size"));
+            return Err(io::Error::other("source.png, owner.png and settei.json disagree on the size"));
         }
         let owner_by_pixel = owner_bytes.iter().map(|&value| i16::from(value) - 1).collect();
         Ok(Doc {
@@ -146,7 +146,7 @@ impl Doc {
         replace_file_atomically(&self.dir.join("owner.png"), &self.dir.join(".owner.png.tmp"), |temporary| {
             write_png(temporary, self.width, self.height, png::ColorType::Grayscale, &owner_bytes)
         })?;
-        replace_file_atomically(&self.dir.join("peel.json"), &self.dir.join(".peel.json.tmp"), |temporary| {
+        replace_file_atomically(&self.dir.join("settei.json"), &self.dir.join(".settei.json.tmp"), |temporary| {
             std::fs::write(temporary, json)
         })?;
         self.has_unsaved_changes = false;

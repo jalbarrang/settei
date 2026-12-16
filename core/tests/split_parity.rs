@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use peel_core::picture::{Rgba, load_picture};
-use peel_core::split::{SplitModels, model_canvas, find_models, split_picture};
+use settei_core::picture::{Rgba, load_picture};
+use settei_core::split::{SplitModels, model_canvas, find_models, split_picture};
 
 fn parity_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("PEEL_PARITY").unwrap_or("/tmp/peel-parity".into())).join("split");
+    let dir = PathBuf::from(std::env::var("SETTEI_PARITY").unwrap_or("/tmp/settei-parity".into())).join("split");
     dir.join("split.json").exists().then_some(dir)
 }
 

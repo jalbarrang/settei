@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use peel_core::resample::{Filter, resize_f32, resize_rgba8};
+use settei_core::resample::{Filter, resize_f32, resize_rgba8};
 
 fn parity_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("PEEL_PARITY").unwrap_or("/tmp/peel-parity".into()));
+    let dir = PathBuf::from(std::env::var("SETTEI_PARITY").unwrap_or("/tmp/settei-parity".into()));
     dir.join("cases.json").exists().then_some(dir)
 }
 

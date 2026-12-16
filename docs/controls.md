@@ -35,7 +35,7 @@ The toolbar buttons select the same tools and show the active one.
 | `F` or toolbar Fit | Fit the whole picture in the viewport, centred. |
 | `V` or toolbar view control | Cycle views: All layers, Active layer, Picture. |
 | `Cmd+Z` / toolbar Undo | Undo the last edit. |
-| Toolbar Open… | Open a picture or a `.peel` project folder. |
+| Toolbar Open… | Open a picture or a `.settei` project folder. |
 | Toolbar Export PSD | Clean the layers and write the export folder. |
 | Toolbar Settings | Open Settings: model folders and the fal.ai key. |
 
@@ -80,7 +80,7 @@ them to a look-alike neighbour. If no layer is active, it prompts to pick one to
 
 - Welcome shows Open a picture…, three steps of the workflow, and model readiness
   (i-See-through, Segment Anything, Nano Banana key).
-- Drop a picture or `.peel` folder anywhere on the window to open it.
+- Drop a picture or `.settei` folder anywhere on the window to open it.
 - Settings has a Choose folder… button for each model kind, with the folder in use and
   whether its files were found (or why not). Choosing a folder saves it and restarts the
   engine worker; the buttons are off while a split, export or fill runs.

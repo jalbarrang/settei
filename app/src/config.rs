@@ -19,22 +19,22 @@ pub enum ModelKind {
 }
 
 fn default_models_dir() -> PathBuf {
-    std::env::var_os("PEEL_MODELS")
+    std::env::var_os("SETTEI_MODELS")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../models"))
 }
 
 fn settings_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("PEEL_SETTINGS_DIR") {
+    if let Some(dir) = std::env::var_os("SETTEI_SETTINGS_DIR") {
         return Some(PathBuf::from(dir));
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        home.map(|home| home.join("Library/Application Support/Peel"))
+        home.map(|home| home.join("Library/Application Support/Settei"))
     } else if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Peel"))
+        std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Settei"))
     } else {
-        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home.map(|home| home.join(".config"))).map(|dir| dir.join("peel"))
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home.map(|home| home.join(".config"))).map(|dir| dir.join("settei"))
     }
 }
 
@@ -47,7 +47,7 @@ impl ModelFolders {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let dir = settings_dir().ok_or("cannot find a folder for Peel's settings")?;
+        let dir = settings_dir().ok_or("cannot find a folder for Settei's settings")?;
         std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
         let json = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
         std::fs::write(dir.join(SETTINGS_FILE), json).map_err(|error| error.to_string())

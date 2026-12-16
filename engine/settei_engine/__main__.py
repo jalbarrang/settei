@@ -1,6 +1,6 @@
-"""Peel engine: the app starts this process and talks to it in JSON lines.
+"""Settei engine: the app starts this process and talks to it in JSON lines.
 
-    python -m peel_engine          (the app runs it through `uv run --project engine`)
+    python -m settei_engine          (the app runs it through `uv run --project engine`)
 
 Each request is one line on stdin: {"id": 1, "cmd": "split", ...}. Answers are one line on
 stdout: {"id": 1, "ok": {...}} or {"id": 1, "error": "..."}; long commands also send
@@ -15,7 +15,7 @@ Commands (paths are absolute):
   export {project}                 cleanup -> <project>/export/ (+ report)
   fill   {project, tags}           Nano Banana -> <project>/filled/
 
-Models live in $PEEL_MODELS (default: ../models next to this package):
+Models live in $SETTEI_MODELS (default: ../models next to this package):
   i-see-through/   body.onnx head.onnx refiner.onnx (+ MANIFEST.json)
   sam21-tiny/      sam2.1_hiera_tiny.{encoder,decoder}.onnx
 Everything the libraries print goes to stderr, so stdout carries only answers.
@@ -34,7 +34,7 @@ from . import fill, project
 from .sam import Sam
 
 VERSION = 1
-MODELS = Path(os.environ.get("PEEL_MODELS") or Path(__file__).resolve().parents[2] / "models")
+MODELS = Path(os.environ.get("SETTEI_MODELS") or Path(__file__).resolve().parents[2] / "models")
 OUT = sys.stdout
 sys.stdout = sys.stderr  # stray prints from libraries must not break the protocol
 
@@ -61,7 +61,7 @@ class Engine:
     def split(self, req: dict, progress) -> dict:
         from i_seethrough.cli import main as seethrough  # imported late: only this command needs it
         out = Path(req["project"])
-        if (out / "peel.json").exists():
+        if (out / "settei.json").exists():
             raise RuntimeError(f"There is already a project at {out}")
         progress("Splitting the picture into layers (about 10 s)")
         out.mkdir(parents=True, exist_ok=True)

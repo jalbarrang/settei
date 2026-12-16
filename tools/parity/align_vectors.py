@@ -3,7 +3,7 @@
 Uses a layer folder (layers.json + layers.zip) and the matching nb/<tag>-out.png answer
 from an earlier paid run, so no new fal.ai call is made.
 
-    uv run --project engine python -I tools/parity/align_vectors.py LAYERS_DIR NB_DIR /tmp/peel-parity TAG...
+    uv run --project engine python -I tools/parity/align_vectors.py LAYERS_DIR NB_DIR /tmp/settei-parity TAG...
 """
 import json
 import sys
@@ -13,8 +13,8 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from peel_engine import fill as nb  # noqa: E402
-from peel_engine import layers as cl  # noqa: E402
+from settei_engine import fill as nb  # noqa: E402
+from settei_engine import layers as cl  # noqa: E402
 
 layers_dir, nb_dir, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 cases = []

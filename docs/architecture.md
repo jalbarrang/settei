@@ -1,8 +1,8 @@
 # Architecture
 
-Peel has two halves. The desktop app in `app/` is written in Rust with Rune and owns
+Settei has two halves. The desktop app in `app/` is written in Rust with Rune and owns
 everything interactive: painting, selection display, undo, layout and input. The
-`peel-core` crate in `core/` owns the models and image processing; the app runs it on one
+`settei-core` crate in `core/` owns the models and image processing; the app runs it on one
 worker thread and talks to it with typed requests (see [Engine](engine.md)).
 
 ## Rust modules
@@ -14,9 +14,9 @@ worker thread and talks to it with typed requests (see [Engine](engine.md)).
 | `app/src/doc.rs` | The editable document: picture, layers, owner map, brush, undo, project load/save. |
 | `app/src/render.rs` | Draws the canvas image from the document and the current view/look. |
 | `app/src/config.rs` | The saved model folders (`settings.json`) and their defaults. |
-| `app/src/engine.rs` | Runs `peel-core` on a worker thread: typed requests in, progress and results out. |
+| `app/src/engine.rs` | Runs `settei-core` on a worker thread: typed requests in, progress and results out. |
 | `app/src/ui/mod.rs` | Shared view shell and reusable widget builders. One file per screen area. |
-| `app/src/ui/welcome.rs` | First screen: what Peel does, open button, model and engine status. |
+| `app/src/ui/welcome.rs` | First screen: what Settei does, open button, model and engine status. |
 | `app/src/ui/toolbar.rs` | Top bar: tools, brush size, view, zoom, undo, settings, export. |
 | `app/src/ui/canvas.rs` | Picture display, pointer and gesture handling. |
 | `app/src/ui/sidebar.rs` | Right panel: layer list with buttons, export results, optional Nano Banana step. |
@@ -35,7 +35,7 @@ and a `#rrggbb` colour used to tint it in the editor.
 - `owner_by_pixel` contains a layer id for owned pixels and `NO_LAYER` (`-1`, serialized as
   `0` in `owner.png`) for unowned pixels.
 - A pixel is visible when its source alpha is above `VISIBLE_ALPHA_THRESHOLD` (`128`), which
-  matches `peel_core::project::VISIBLE_ALPHA`.
+  matches `settei_core::project::VISIBLE_ALPHA`.
 - Painting and selecting only change the owner map. Export turns that map into layer
   images at export.
 - Only visible pixels are ever owned. Visible pixels with no owner are shown in red in the
@@ -77,8 +77,8 @@ selected visible pixels to the active layer.
 
 ### Project persistence
 
-`Doc::open` reads `peel.json`, `source.png` and `owner.png`, validating that all three agree
-on image size. `Doc::save` writes `owner.png` and `peel.json` to temporary files beside the
+`Doc::open` reads `settei.json`, `source.png` and `owner.png`, validating that all three agree
+on image size. `Doc::save` writes `owner.png` and `settei.json` to temporary files beside the
 originals and renames them into place, so a crash never leaves a half-written file. See
 [Project format](project-format.md) for the file schema.
 
@@ -115,8 +115,8 @@ radius, so it stays visible on any picture colour.
 display image, tool/view settings, viewport transform, selection and stroke state, layer
 naming fields, settings sheet fields, and export/fill results.
 
-- `State::open_picture_or_project` opens an existing `.peel` folder, opens the
-  `<name>.peel/` sibling of a picture if it exists, or asks the engine to split the picture
+- `State::open_picture_or_project` opens an existing `.settei` folder, opens the
+  `<name>.settei/` sibling of a picture if it exists, or asks the engine to split the picture
   into that folder for the first time.
 - `State::open_project` saves the project being left, loads the new one, resets selection,
   export and fill state, starts drawing it, and asks the engine to open it.

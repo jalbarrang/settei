@@ -1,6 +1,6 @@
 """Write the Python engine's Segment Anything results, for core/tests/sam_parity.rs.
 
-    uv run --project engine python -I tools/parity/sam_vectors.py PROJECT.peel /tmp/peel-parity
+    uv run --project engine python -I tools/parity/sam_vectors.py PROJECT.settei /tmp/settei-parity
 """
 import json
 import sys
@@ -11,8 +11,8 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from peel_engine import project  # noqa: E402
-from peel_engine.sam import MEAN, SIZE, STD, Sam  # noqa: E402
+from settei_engine import project  # noqa: E402
+from settei_engine.sam import MEAN, SIZE, STD, Sam  # noqa: E402
 
 src_dir, out = Path(sys.argv[1]), Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)

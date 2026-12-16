@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use peel_core::picture::Rgba;
-use peel_core::project::{export_project, load_layer_folder};
+use settei_core::picture::Rgba;
+use settei_core::project::{export_project, load_layer_folder};
 
 fn parity_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("PEEL_PARITY").unwrap_or("/tmp/peel-parity".into()));
+    let dir = PathBuf::from(std::env::var("SETTEI_PARITY").unwrap_or("/tmp/settei-parity".into()));
     dir.join("export-python.json").exists().then_some(dir)
 }
 
@@ -36,16 +36,16 @@ fn differing_pixels(a: &Rgba, b: &Rgba) -> usize {
 #[test]
 fn export_matches_python_engine() {
     let Some(dir) = parity_dir() else { return eprintln!("skipped: run tools/parity/export_vectors.py first") };
-    let project = std::env::temp_dir().join(format!("peel-export-parity-{}.peel", std::process::id()));
+    let project = std::env::temp_dir().join(format!("settei-export-parity-{}.settei", std::process::id()));
     if project.exists() {
         std::fs::remove_dir_all(&project).unwrap();
     }
-    copy_tree(&dir.join("export-input.peel"), &project);
+    copy_tree(&dir.join("export-input.settei"), &project);
     let started = Instant::now();
     let summary = export_project(&project).unwrap();
     eprintln!("export took {:.2} s: {summary:?}", started.elapsed().as_secs_f64());
     let python = std::fs::read_to_string(dir.join("export-python.json")).unwrap();
-    let (_, want) = load_layer_folder(&dir.join("export-python.peel/export")).unwrap();
+    let (_, want) = load_layer_folder(&dir.join("export-python.settei/export")).unwrap();
     let (_, got) = load_layer_folder(&summary.folder).unwrap();
     assert_eq!(got.iter().map(|(t, _)| t).collect::<Vec<_>>(), want.iter().map(|(t, _)| t).collect::<Vec<_>>());
     let mut total = 0;

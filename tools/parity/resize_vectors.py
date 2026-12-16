@@ -1,6 +1,6 @@
 """Write Pillow resize results for random images, for core/tests/resize_parity.rs.
 
-    uv run --project engine python tools/parity/resize_vectors.py /tmp/peel-parity
+    uv run --project engine python tools/parity/resize_vectors.py /tmp/settei-parity
 """
 import json
 import sys

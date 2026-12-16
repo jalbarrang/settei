@@ -209,7 +209,7 @@ fn save_split(folder: &Path, split: &Split) -> Result<(), Error> {
 }
 
 fn read_meta(project: &Path) -> Result<ProjectMeta, Error> {
-    Ok(serde_json::from_str(&std::fs::read_to_string(project.join("peel.json"))?)?)
+    Ok(serde_json::from_str(&std::fs::read_to_string(project.join("settei.json"))?)?)
 }
 
 pub fn create_project(project: &Path, image: &Path, split: &Split) -> Result<ProjectMeta, Error> {
@@ -235,7 +235,7 @@ pub fn create_project(project: &Path, image: &Path, split: &Split) -> Result<Pro
             .map(|(id, (tag, _))| ProjectLayer { id: id as i32, name: tag.clone(), colour: PALETTE[id % PALETTE.len()].into() })
             .collect(),
     };
-    std::fs::write(project.join("peel.json"), serde_json::to_string_pretty(&meta)?)?;
+    std::fs::write(project.join("settei.json"), serde_json::to_string_pretty(&meta)?)?;
     Ok(meta)
 }
 

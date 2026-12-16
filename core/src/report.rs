@@ -182,7 +182,7 @@ pub fn write_report_page(folder: &Path, source: &Rgba, layers: &[Layer], report:
         );
     }
     let page = format!(
-        "<!doctype html><meta charset=\"utf-8\"><title>Peel export report</title>\n\
+        "<!doctype html><meta charset=\"utf-8\"><title>Settei export report</title>\n\
          <style>body{{font:13px system-ui;margin:20px;background:#fafaf8}}main{{display:flex;flex-wrap:wrap;gap:12px}}\
          figure{{margin:0;width:{TILE_WIDTH}px}}img{{width:{TILE_WIDTH}px;display:block}}figcaption{{margin-top:4px}}</style>\n\
          <h1>Export report</h1><p>{} layers. {} visible pixels no layer paints (red), {} pixels with the wrong colour (magenta). \

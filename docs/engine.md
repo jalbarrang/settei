@@ -1,6 +1,6 @@
 # Engine
 
-The engine does the model and image work. It is the `peel-core` crate in `core/`, and the
+The engine does the model and image work. It is the `settei-core` crate in `core/`, and the
 app runs it on one background thread (`app/src/engine.rs`). There is no Python or `uv` at
 run time.
 
@@ -28,8 +28,8 @@ panic inside a request becomes `Err(text)` for that request only; the worker kee
 ## Models
 
 The user chooses one folder per model kind in Settings (`app/src/config.rs` saves them in
-`settings.json`). Without a choice, Peel uses `i-see-through/` and `sam21-tiny/` inside
-`PEEL_MODELS`, or inside `models/` in the workspace.
+`settings.json`). Without a choice, Settei uses `i-see-through/` and `sam21-tiny/` inside
+`SETTEI_MODELS`, or inside `models/` in the workspace.
 
 - Split: `split::find_models` looks for `.onnx` files with `body`, `head` and `refiner` in
   their names. The depth model is not used.
@@ -48,11 +48,11 @@ i-See-through expects a cut-out character. When every pixel of a picture is opaq
 JPEGs), `background.rs` takes the median colour of the outer border. If at least 90% of the
 border is within 30 of that colour, it floods inward from the border through pixels close to
 it: closer than 24 becomes fully transparent, 24 to 48 fades in, and the flood stops at
-anything further. Otherwise the split stops with "Peel needs a picture with a transparent or
+anything further. Otherwise the split stops with "Settei needs a picture with a transparent or
 plain one-colour background". Painting the background into layers was the old behaviour in
 both engines: 36% of the Teio JPEG canvas belonged to no layer.
 
-## peel-core modules
+## settei-core modules
 
 | Module | What it does |
 | --- | --- |
@@ -110,7 +110,7 @@ a painter that returns saved answers.
 
 ## fal.ai key
 
-The key is stored under the keychain service `dev.peel.fal`. Reading checks the keychain
+The key is stored under the keychain service `dev.settei.fal`. Reading checks the keychain
 first, then `FAL_KEY`, then `FAL_API_KEY`, and ignores blank values. Writing an empty key
 deletes the keychain entry. The app gives the key to the worker thread when it starts, and
 saving a key in Settings restarts the worker. The key is only sent to fal.ai, over HTTPS.

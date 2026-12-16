@@ -1,6 +1,6 @@
-# Peel
+# Settei
 
-Peel is a desktop app that splits one anime-style illustration into editable layers (hair,
+Settei is a desktop app that splits one anime-style illustration into editable layers (hair,
 face, clothes…). You fix the split by clicking and painting, then export a PSD. Optionally,
 Nano Banana paints the parts hidden behind other layers.
 
@@ -17,9 +17,9 @@ on your computer, except the optional Nano Banana step.
    outlines it; press Enter to move it to the active layer. Or paint with the brush. Make new
    layers for parts the model has no label for (tail, cape, ponytail).
 3. **Export.** Cleanup moves outlines with their parts, fills holes, and paints a little under
-   each layer so parts can move. Peel writes `layers.psd`, a zip of PNGs, and a report page.
+   each layer so parts can move. Settei writes `layers.psd`, a zip of PNGs, and a report page.
 4. **Hidden parts (optional).** Nano Banana Pro (on fal.ai, paid) paints what is hidden, such
-   as hair behind the head. Peel only takes the hidden pixels from it, so the visible art
+   as hair behind the head. Settei only takes the hidden pixels from it, so the visible art
    stays yours.
 
 ## Stack
@@ -31,30 +31,30 @@ on your computer, except the optional Nano Banana step.
   the app. `ort` downloads the runtime library at build time.
 - `image` for PNG, JPEG and WebP, `zip` for the layer archive, `ureq` for fal.ai, and a
   small PSD writer of its own.
-- Python is not needed to run Peel. The old Python engine in `engine/` is only the reference
+- Python is not needed to run Settei. The old Python engine in `engine/` is only the reference
   for the parity tests.
 
 ## Supported models
 
-Peel has no model list of its own. Download the models from their authors, then open
-**Settings → Models → Choose folder…** for each kind. Peel looks for `.onnx` files by name in
+Settei has no model list of its own. Download the models from their authors, then open
+**Settings → Models → Choose folder…** for each kind. Settei looks for `.onnx` files by name in
 that folder and one level down, and checks each model's inputs and outputs when it loads it,
 so a wrong file gets a clear error instead of a crash.
 
-| Kind | What Peel looks for | Where to get it |
+| Kind | What Settei looks for | Where to get it |
 | --- | --- | --- |
 | Layer split (required) | i-See-through ONNX export: one file each with `body`, `head` and `refiner` in its name. Body and head take a `src` input, the refiner a `tile_in` input. | [Takenoko12345678/i-See-through](https://huggingface.co/Takenoko12345678/i-See-through) on Hugging Face |
 | Click to select (required) | Segment Anything 2.1 ONNX export: one file with `encoder` and one with `decoder` in its name. The encoder takes `image`; the decoder takes `image_embed`, `high_res_feats_0/1`, `point_coords`, `point_labels`, `mask_input` and `has_mask_input`. | [vietanhdev/segment-anything-2.1-onnx-models](https://huggingface.co/vietanhdev/segment-anything-2.1-onnx-models) on Hugging Face |
-| Hidden parts (optional) | Nano Banana Pro on fal.ai. Paste a fal.ai key in Settings; Peel keeps it in the system keychain, or reads `FAL_KEY`. | [fal.ai](https://fal.ai/models/fal-ai/nano-banana-pro/edit) |
+| Hidden parts (optional) | Nano Banana Pro on fal.ai. Paste a fal.ai key in Settings; Settei keeps it in the system keychain, or reads `FAL_KEY`. | [fal.ai](https://fal.ai/models/fal-ai/nano-banana-pro/edit) |
 
-Peel is tested with i-See-through v0.1.0 and Segment Anything 2.1 Hiera-Tiny (about 300 MB
+Settei is tested with i-See-through v0.1.0 and Segment Anything 2.1 Hiera-Tiny (about 300 MB
 together). The bigger Segment Anything 2.1 sizes use the same inputs and outputs, so they
 should work too, only slower. Other exports work if they keep the same inputs and outputs.
 
-Before you choose a folder, Peel uses `models/i-see-through` and `models/sam21-tiny` in this
-repository, or the same subfolders of `PEEL_MODELS`. Your choice is saved in
-`settings.json` in the app's settings folder (`~/Library/Application Support/Peel` on macOS,
-`%APPDATA%\Peel` on Windows, `~/.config/peel` on Linux).
+Before you choose a folder, Settei uses `models/i-see-through` and `models/sam21-tiny` in this
+repository, or the same subfolders of `SETTEI_MODELS`. Your choice is saved in
+`settings.json` in the app's settings folder (`~/Library/Application Support/Settei` on macOS,
+`%APPDATA%\Settei` on Windows, `~/.config/settei` on Linux).
 
 ## Build and run
 
@@ -62,8 +62,8 @@ You need macOS, Windows or Linux and [Rust](https://rustup.rs). The pinned toolc
 itself on the first build.
 
 ```sh
-git clone https://github.com/jalbarrang/peel
-cd peel
+git clone https://github.com/jalbarrang/settei
+cd settei
 cargo run --release
 ```
 
@@ -85,7 +85,7 @@ and no placeholder names like `data` or `info`.
 ## Folder structure
 
 ```
-peel/
+settei/
 ├── Cargo.toml              workspace, lints, Rune pin and its [patch.crates-io] list
 ├── clippy.toml             lint settings: banned types and names, argument limits
 ├── rust-toolchain.toml     the Rust version Rune pins
@@ -97,9 +97,9 @@ peel/
 │       ├── config.rs       saved settings: the model folders
 │       ├── doc.rs          the document: layers, owner map, brush, undo, load/save
 │       ├── render.rs       draws the canvas image (picture tinted by layer)
-│       ├── engine.rs       the worker thread that runs peel-core
+│       ├── engine.rs       the worker thread that runs settei-core
 │       └── ui/             one file per screen area
-├── core/                   peel-core: models and image work (Rust, ONNX Runtime)
+├── core/                   settei-core: models and image work (Rust, ONNX Runtime)
 │   ├── src/                one module per job, listed in docs/engine.md
 │   └── tests/              parity tests against the Python reference, model and input checks
 ├── engine/                 the original Python engine, the reference for parity tests
@@ -111,24 +111,24 @@ peel/
 ```
 
 The app owns everything interactive (painting, selection display, undo, layout) so it stays
-instant. `peel-core` owns the models and image work and runs on a worker thread, so long
+instant. `settei-core` owns the models and image work and runs on a worker thread, so long
 jobs never block the window.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md): modules, document model, rendering, state and actions.
 - [Controls](docs/controls.md): every mouse and keyboard shortcut.
-- [Engine](docs/engine.md): the model worker, the `peel-core` modules, export cleanup and Nano Banana fill.
-- [Project format](docs/project-format.md): what a `.peel` folder contains and how it is saved.
+- [Engine](docs/engine.md): the model worker, the `settei-core` modules, export cleanup and Nano Banana fill.
+- [Project format](docs/project-format.md): what a `.settei` folder contains and how it is saved.
 - [Development](docs/development.md): tests, parity checks, environment variables and toolchain pins.
 - [Comment policy](docs/comment-policy.md): no comments in Rust code, and the linter that enforces it.
 
 ## Licences and privacy
 
-- Peel's code is under the [MIT licence](LICENSE). Rune is MIT.
-- The models are not part of Peel and keep their own licences. i-See-through uses the
+- Settei's code is under the [MIT licence](LICENSE). Rune is MIT.
+- The models are not part of Settei and keep their own licences. i-See-through uses the
   Open RAIL++-M and Open RAIL-M use restrictions inherited from See-through: read its model
   card before you use or share it. The Segment Anything 2.1 export is Apache 2.0.
 - When you use Nano Banana, the picture around each chosen layer goes to fal.ai and Google.
-  Peel asks fal not to keep it in the request history (`sync_mode`). Nothing else leaves
+  Settei asks fal not to keep it in the request history (`sync_mode`). Nothing else leaves
   your computer.

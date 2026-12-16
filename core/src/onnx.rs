@@ -14,7 +14,7 @@ fn environment() -> Result<&'static Environment, Error> {
     if let Some(environment) = ENVIRONMENT.get() {
         return Ok(environment);
     }
-    let built = ort::init().with_name("peel").build()?;
+    let built = ort::init().with_name("settei").build()?;
     Ok(ENVIRONMENT.get_or_init(|| built))
 }
 

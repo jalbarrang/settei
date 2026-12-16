@@ -1,6 +1,6 @@
-"""A Peel project is a folder. The engine creates it from a picture; the app edits it.
+"""A Settei project is a folder. The engine creates it from a picture; the app edits it.
 
-    peel.json    {"version", "image", "width", "height", "next_id",
+    settei.json    {"version", "image", "width", "height", "next_id",
                   "layers": [{"id", "name", "colour"}]}   layers back to front
     source.png   the picture at the model's canvas size (RGBA)
     owner.png    8-bit map: layer id + 1 for every visible pixel, 0 = nobody
@@ -8,7 +8,7 @@
     export/      cleaned layers (layers.psd, layers.zip, layers.json, report/)
     filled/      export/ with hidden parts painted by Nano Banana (optional)
 
-The app owns peel.json and owner.png after creation and saves them as the user edits.
+The app owns settei.json and owner.png after creation and saves them as the user edits.
 """
 import json
 import shutil
@@ -38,7 +38,7 @@ def create(project: Path, image: Path, split_dir: Path) -> dict:
     doc = {"version": 1, "image": str(image), "width": int(src.shape[1]), "height": int(src.shape[0]),
            "next_id": len(raw),
            "layers": [{"id": i, "name": t, "colour": PALETTE[i % len(PALETTE)]} for i, (t, _) in enumerate(raw)]}
-    (project / "peel.json").write_text(json.dumps(doc, indent=1, ensure_ascii=False))
+    (project / "settei.json").write_text(json.dumps(doc, indent=1, ensure_ascii=False))
     return doc
 
 
@@ -47,7 +47,7 @@ def build(project: Path) -> tuple[np.ndarray, list[cl.Layer], dict[str, np.ndarr
     at pixels it showed but lost (that was a copy of what is now someone else's) and
     at pixels now shown by a layer behind it (it would cover them). Returns the source,
     the layers and the "changed" layers (new, or gained > 50 px) with their pixels."""
-    doc = json.loads((project / "peel.json").read_text())
+    doc = json.loads((project / "settei.json").read_text())
     src, raw_list = cl.load(project / "split")
     raw = {i: img for i, (_, img) in enumerate(raw_list)}  # model layer ids are their split order
     raw_owner = cl.owners(raw_list)
