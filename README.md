@@ -10,9 +10,10 @@ on your computer, except the optional Nano Banana step.
 
 ## How it works
 
-1. **Split.** Open a picture. i-See-through splits it into up to 24 labelled layers on your
-   CPU in about 3 s. Pictures with a plain one-colour background (most JPEGs) get the
-   background cut first.
+1. **Split (optional).** Open a picture. Settei shows it right away without running a model.
+   Click **Split layers…** to choose the i-See-through model folder, then **Run split** when you
+   want up to 24 labelled layers on your CPU in about 3 s. Skip it to build layers by hand.
+   Pictures with a plain one-colour background (most JPEGs) get the background cut first.
 2. **Fix.** Every visible pixel belongs to one layer. Click a part and Segment Anything
    outlines it; press Enter to move it to the active layer. Or paint with the brush. Make new
    layers for parts the model has no label for (tail, cape, ponytail).
@@ -43,7 +44,7 @@ so a wrong file gets a clear error instead of a crash.
 
 | Kind | What Settei looks for | Where to get it |
 | --- | --- | --- |
-| Layer split (required) | i-See-through ONNX export: one file each with `body`, `head` and `refiner` in its name. Body and head take a `src` input, the refiner a `tile_in` input. | [Takenoko12345678/i-See-through](https://huggingface.co/Takenoko12345678/i-See-through) on Hugging Face |
+| Layer split (optional) | i-See-through ONNX export: one file each with `body`, `head` and `refiner` in its name. Body and head take a `src` input, the refiner a `tile_in` input. | [Takenoko12345678/i-See-through](https://huggingface.co/Takenoko12345678/i-See-through) on Hugging Face |
 | Click to select (required) | Segment Anything 2.1 ONNX export: one file with `encoder` and one with `decoder` in its name. The encoder takes `image`; the decoder takes `image_embed`, `high_res_feats_0/1`, `point_coords`, `point_labels`, `mask_input` and `has_mask_input`. | [vietanhdev/segment-anything-2.1-onnx-models](https://huggingface.co/vietanhdev/segment-anything-2.1-onnx-models) on Hugging Face |
 | Hidden parts (optional) | Nano Banana Pro on fal.ai. Paste a fal.ai key in Settings; Settei keeps it in the system keychain, or reads `FAL_KEY`. | [fal.ai](https://fal.ai/models/fal-ai/nano-banana-pro/edit) |
 

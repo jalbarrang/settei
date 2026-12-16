@@ -64,7 +64,7 @@ pub fn view(s: &State, t: &Theme) -> El {
                 .on_escape(|s: &mut State, _| s.layer_naming = None),
         );
     }
-    if unowned > 0 {
+    if unowned > 0 && !doc.layers.is_empty() {
         panel = panel.child(
             text(format!("{} px belong to no layer (red). Export gives them to a look-alike neighbour.", format_count(unowned as u64)))
                 .font(type_::LABEL).color(Color::srgb(0xe57373)).wrap(),

@@ -1,6 +1,7 @@
 mod canvas;
 mod settings;
 mod sidebar;
+mod split;
 mod status;
 mod toolbar;
 mod welcome;
@@ -12,11 +13,12 @@ use crate::state::State;
 
 pub const DARK: bool = true;
 
-pub fn view(s: &State, _: &mut Cx<State>) -> El {
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = tok::theme(DARK);
+    let insets = cx.chrome_insets();
     let body = if s.doc.is_some() {
         col().w_full().grow(1.0).min_h(0.0)
-            .child(toolbar::view(s, &t))
+            .child(toolbar::view(s, &t, insets))
             .child(row().w_full().grow(1.0).min_h(0.0).child(canvas::view(s, &t)).child(sidebar::view(s, &t)))
     } else {
         welcome::view(s, &t)
@@ -31,6 +33,8 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
         .child(status::view(s, &t));
     if s.settings_open {
         root = root.child(settings::view(s, &t));
+    } else if s.split_panel_open && s.doc.is_some() {
+        root = root.child(split::view(s, &t));
     }
     root
 }

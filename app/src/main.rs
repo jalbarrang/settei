@@ -27,7 +27,7 @@ fn main() {
 }
 
 fn handle_keyboard_shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.doc.is_none() || s.settings_open || s.layer_naming.is_some() || tx.text_focused() {
+    if s.doc.is_none() || s.settings_open || s.split_panel_open || s.layer_naming.is_some() || tx.text_focused() {
         return false;
     }
     if event.is_command('z') {
@@ -217,7 +217,11 @@ mod engine_integration_tests {
         state.start_engine();
         wait_until(&mut state, "engine", |state| matches!(state.engine_state, state::EngineState::Ready { .. }));
         state.open_picture_or_project(&picture);
-        wait_until(&mut state, "split", |state| state.doc.is_some());
+        wait_until(&mut state, "the picture", |state| state.doc.is_some());
+        assert!(state.doc.as_ref().unwrap().layers.is_empty(), "opening a picture does not split it");
+        assert!(state.split_panel_open, "the split panel offers the optional run");
+        state.run_split();
+        wait_until(&mut state, "split", |state| state.doc.as_ref().is_some_and(|doc| doc.has_split));
         let doc = state.doc.as_ref().unwrap();
         assert_eq!(doc.dir, folder.join("picture.settei"));
         assert!(doc.layers.len() > 10, "{} layers", doc.layers.len());

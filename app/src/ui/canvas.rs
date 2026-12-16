@@ -1,5 +1,5 @@
 use rune::tok::Theme;
-use rune::{Color, Cursor, El, ImageFilter, Phase, PointerButton, el};
+use rune::{Color, Cursor, El, ImageFilter, Phase, PointerButton, Spring, el};
 
 use crate::doc::BrushMode;
 use crate::state::{SelectionChange, State, Tool};
@@ -15,7 +15,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         .image_filter(if s.zoom >= 2.0 { ImageFilter::Nearest } else { ImageFilter::Linear })
         .border(1.0, t.card_border);
     let mut viewport = el().key("canvas").role("img").label("Picture").grow(1.0).h_full().min_w(0.0)
-        .fill(t.bg.mix(Color::BLACK, 0.25)).clip_rounded(0.0)
+        .fill(t.bg.mix(Color::BLACK, 0.25)).clip_rounded(0.0).motion(Spring::NONE)
         .cursor(match s.tool { Tool::Select => Cursor::Crosshair, Tool::Brush => Cursor::Hidden })
         .pointer_buttons([PointerButton::Primary, PointerButton::Secondary])
         .on_layout(|s: &mut State, rect| {

@@ -12,8 +12,9 @@ time.
 
 | `EngineRequest` | What the worker does | `EngineResult` |
 | --- | --- | --- |
-| `Hello` | Checks which model files exist and whether a fal.ai key is set. | `Hello { split_model_ready, segment_anything_ready, fal_key_ready }` |
-| `Split { image, project }` | Loads i-See-through once, splits the picture, creates the project folder. | `Split` |
+| `Hello` | Checks which model files exist and whether a fal.ai key is set. | `Hello { split_model, segment_anything, fal_key_ready }` |
+| `Prepare { image, project }` | Creates the project folder from the picture with source, empty owner map and no layers. No model runs. | `Prepared` |
+| `Split { image, project }` | Loads i-See-through once, splits the picture, rewrites the project folder with the model layers. | `Split` |
 | `Open { project }` | Loads Segment Anything once and encodes `source.png` on white. | `Opened` |
 | `Select { x, y, pick }` | Runs the Segment Anything decoder for one click. `pick` steps through its guesses. | `Selection { mask_by_pixel }` |
 | `Export { project }` | Builds layers from the owner map, cleans them up, writes `export/`. | `Exported(ExportSummary)` |
@@ -27,9 +28,11 @@ panic inside a request becomes `Err(text)` for that request only; the worker kee
 
 ## Models
 
-The user chooses one folder per model kind in Settings (`app/src/config.rs` saves them in
-`settings.json`). Without a choice, Settei uses `i-see-through/` and `sam21-tiny/` inside
-`SETTEI_MODELS`, or inside `models/` in the workspace.
+The user chooses one folder per model kind in Settings or in the Split layers panel
+(`app/src/config.rs` saves them in `settings.json`). Without a choice, Settei uses
+`i-see-through/` and `sam21-tiny/` inside `SETTEI_MODELS`, or inside `models/` in the
+workspace. The layer split model is optional: opening a picture never runs it, and the user
+runs it from the Split layers panel when they want to.
 
 - Split: `split::find_models` looks for `.onnx` files with `body`, `head` and `refiner` in
   their names. The depth model is not used.

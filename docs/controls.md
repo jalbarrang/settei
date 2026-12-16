@@ -36,6 +36,7 @@ The toolbar buttons select the same tools and show the active one.
 | `V` or toolbar view control | Cycle views: All layers, Active layer, Picture. |
 | `Cmd+Z` / toolbar Undo | Undo the last edit. |
 | Toolbar Open… | Open a picture or a `.settei` project folder. |
+| Toolbar Split layers… / Re-split… | Open the optional Split into layers panel: choose the layer model folder, Skip, or Run split. |
 | Toolbar Export PSD | Clean the layers and write the export folder. |
 | Toolbar Settings | Open Settings: model folders and the fal.ai key. |
 
@@ -79,10 +80,15 @@ them to a look-alike neighbour. If no layer is active, it prompts to pick one to
 ## Welcome and settings
 
 - Welcome shows Open a picture…, three steps of the workflow, and model readiness
-  (i-See-through, Segment Anything, Nano Banana key).
+  (i-See-through, Segment Anything, Nano Banana key). Open works even before the models are
+  ready, since the layer split is optional.
 - Drop a picture or `.settei` folder anywhere on the window to open it.
+- Opening a picture prepares the project without running the layer model, then shows the
+  Split into layers panel. It lists the layer model folder, its file check, a Choose model
+  folder… button, Skip (close and work by hand), and Run split (disabled until the model
+  files are found). Running a split replaces layers made by hand in that project.
 - Settings has a Choose folder… button for each model kind, with the folder in use and
   whether its files were found (or why not). Choosing a folder saves it and restarts the
-  engine worker; the buttons are off while a split, export or fill runs.
+  engine worker; the buttons are off while a prepare, split, export or fill runs.
 - Settings has a secure fal.ai key field, Close and Save key. Saving an empty field removes the
   stored key.

@@ -44,6 +44,7 @@ pub enum EngineState {
 #[derive(Clone, Debug)]
 pub enum PendingJob {
     Hello,
+    PrepareProject { project_dir: PathBuf },
     SplitProject { project_dir: PathBuf },
     OpenProject,
     SegmentAnything {
@@ -113,6 +114,7 @@ pub struct State {
 
     pub layer_naming: Option<LayerNaming>,
     pub layer_name_edit: TextEdit,
+    pub split_panel_open: bool,
     pub settings_open: bool,
     pub fal_key_edit: TextEdit,
     pub has_fal_key: bool,
@@ -152,6 +154,7 @@ impl Default for State {
             pan_start: [0.0, 0.0],
             layer_naming: None,
             layer_name_edit: TextEdit::default(),
+            split_panel_open: false,
             settings_open: false,
             fal_key_edit: TextEdit::default(),
             has_fal_key: false,
@@ -205,7 +208,15 @@ impl State {
     pub fn is_busy(&self) -> bool {
         self.pending_jobs
             .values()
-            .any(|job| matches!(job, PendingJob::SplitProject { .. } | PendingJob::Export | PendingJob::FillHiddenParts))
+            .any(|job| {
+                matches!(
+                    job,
+                    PendingJob::PrepareProject { .. }
+                        | PendingJob::SplitProject { .. }
+                        | PendingJob::Export
+                        | PendingJob::FillHiddenParts
+                )
+            })
     }
 
     pub fn process_engine_replies(&mut self) -> bool {
@@ -239,7 +250,13 @@ impl State {
             (PendingJob::Hello, EngineResult::Hello { split_model, segment_anything, fal_key_ready }) => {
                 self.engine_state = EngineState::Ready { split_model, segment_anything, fal_key_ready };
             }
-            (PendingJob::SplitProject { project_dir }, EngineResult::Split) => self.open_project(&project_dir),
+            (PendingJob::PrepareProject { project_dir }, EngineResult::Prepared) => {
+                self.open_project(&project_dir);
+                if self.doc.as_ref().is_some_and(|doc| doc.dir == project_dir) {
+                    self.split_panel_open = true;
+                }
+            }
+            (PendingJob::SplitProject { project_dir }, EngineResult::Split) => self.load_project(&project_dir),
             (PendingJob::OpenProject, EngineResult::Opened) => self.selection_model_ready = true,
             (
                 PendingJob::SegmentAnything { x, y, adds_to_selection, pick_index, replace_previous },
@@ -297,13 +314,31 @@ impl State {
             self.error_message = Some("The engine is not running".into());
             return;
         }
+        self.working_message = Some("Reading the picture".into());
+        let request = EngineRequest::Prepare { image: path.to_path_buf(), project: project_dir.clone() };
+        self.send_engine_request(request, PendingJob::PrepareProject { project_dir });
+    }
+
+    pub fn run_split(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        if !self.split_model_ready() {
+            self.notice_message = Some("Choose the layer split model folder first".into());
+            return;
+        }
+        let image = doc.dir.join("source.png");
+        let project = doc.dir.clone();
+        self.split_panel_open = false;
+        self.error_message = None;
         self.working_message = Some("Starting the split".into());
-        let request = EngineRequest::Split { image: path.to_path_buf(), project: project_dir.clone() };
-        self.send_engine_request(request, PendingJob::SplitProject { project_dir });
+        self.send_engine_request(EngineRequest::Split { image, project: project.clone() }, PendingJob::SplitProject { project_dir: project });
     }
 
     pub fn open_project(&mut self, dir: &Path) {
         self.save_current_document();
+        self.load_project(dir);
+    }
+
+    fn load_project(&mut self, dir: &Path) {
         match Doc::open(dir) {
             Ok(doc) => {
                 self.active_layer = doc.layers.last().map(|layer| layer.id);
@@ -315,6 +350,7 @@ impl State {
                 self.filled_folder = None;
                 self.fill_layer_names.clear();
                 self.selection_model_ready = false;
+                self.split_panel_open = false;
                 self.fit_pending = true;
                 self.redraw_all();
                 self.send_engine_request(EngineRequest::Open { project: dir.to_path_buf() }, PendingJob::OpenProject);
@@ -581,6 +617,10 @@ impl State {
 
     pub fn export_project(&mut self) {
         self.save_current_document();
+        if self.doc.as_ref().is_some_and(|doc| doc.layers.is_empty()) {
+            self.notice_message = Some("Add or split layers before exporting".into());
+            return;
+        }
         let Some(project_dir) = self.doc.as_ref().map(|doc| doc.dir.clone()) else { return };
         self.export_summary = None;
         self.filled_folder = None;
@@ -608,6 +648,10 @@ impl State {
 
     pub fn models_ready(&self) -> bool {
         matches!(self.engine_state, EngineState::Ready { split_model: Ok(()), segment_anything: Ok(()), .. })
+    }
+
+    pub fn split_model_ready(&self) -> bool {
+        matches!(self.engine_state, EngineState::Ready { split_model: Ok(()), .. })
     }
 
     pub fn save_fal_key(&mut self) {

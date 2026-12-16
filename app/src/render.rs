@@ -46,7 +46,7 @@ pub fn render_region(doc: &Doc, look: &RenderLook, output: &mut [u8], region: Pi
             };
             let alpha = f32::from(source[3]) / 255.0;
             let mut colour = blend_colour([checker_grey; 3], [source[0], source[1], source[2]], alpha);
-            if look.view != View::PictureOnly && doc.is_pixel_visible(pixel_index) {
+            if look.view != View::PictureOnly && !doc.layers.is_empty() && doc.is_pixel_visible(pixel_index) {
                 let owner = doc.owner_by_pixel[pixel_index];
                 colour = if owner == NO_LAYER {
                     blend_colour(colour, UNOWNED_PIXEL_TINT, 0.7)

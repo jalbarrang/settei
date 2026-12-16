@@ -5,15 +5,15 @@ use super::{button, label, primary_button};
 use crate::state::{EngineState, State};
 
 pub fn view(s: &State, t: &Theme) -> El {
-    let ready = s.models_ready();
-    let open = primary_button("open", "Open a picture…", t, ready && !s.is_busy());
-    let open = if ready && !s.is_busy() {
+    let can_open = !s.is_busy();
+    let open = primary_button("open", "Open a picture…", t, can_open);
+    let open = if can_open {
         open.on_press(|_: &mut State, tx: &mut Tx| super::open_file_dialog(tx))
     } else {
         open
     };
     let steps = col().gap(6.0)
-        .child(step("1", "Settei splits the character into layers (hair, face, clothes…) on your computer.", t))
+        .child(step("1", "Open a picture. Optionally, choose a model folder and run the layer split on your computer.", t))
         .child(step("2", "Click a part to select it, or paint, to fix what went to the wrong layer.", t))
         .child(step("3", "Export a PSD. Optionally, Nano Banana paints the parts hidden behind other layers.", t));
     let card = col().key("welcome").w(460.0).padding(28.0).gap(18.0).radius(radius::LG).fill(t.card).border(1.0, t.card_border)

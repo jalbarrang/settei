@@ -59,7 +59,7 @@ fn model_row(s: &State, t: &Theme, kind: ModelKind) -> El {
         .child(text(status).font(type_::LABEL).color(colour).wrap())
 }
 
-fn choose_model_folder(tx: &mut Tx, kind: ModelKind) {
+pub fn choose_model_folder(tx: &mut Tx, kind: ModelKind) {
     let options = FileDialogOptions { title: "Choose the model folder".into(), ..Default::default() };
     tx.open_folder(options, move |s: &mut State, result, _| match result {
         Ok(Some(folder)) => s.use_model_folder(kind, folder),

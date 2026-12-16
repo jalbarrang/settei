@@ -1,11 +1,11 @@
 use rune::tok::{Theme, type_};
-use rune::{El, Tx, el, row, text};
+use rune::{ChromeInsets, El, Tx, el, row, text};
 
 use super::{button, primary_button, segment_button, segmented_control};
 use crate::render::View;
 use crate::state::{State, Tool};
 
-pub fn view(s: &State, t: &Theme) -> El {
+pub fn view(s: &State, t: &Theme, insets: ChromeInsets) -> El {
     let tools = segmented_control("tools", vec![
         segment_button("tool-select", "Select  S", s.tool == Tool::Select, t).on_press(|s: &mut State| s.tool = Tool::Select),
         segment_button("tool-brush", "Brush  B", s.tool == Tool::Brush, t).on_press(|s: &mut State| s.tool = Tool::Brush),
@@ -27,13 +27,18 @@ pub fn view(s: &State, t: &Theme) -> El {
     let can_undo = s.doc.as_ref().is_some_and(super::super::doc::Doc::can_undo);
     let undo = button("undo", "Undo  ⌘Z", t, can_undo);
     let undo = if can_undo { undo.on_press(|s: &mut State| s.undo()) } else { undo };
-    let can_export = !s.is_busy();
+    let can_export = !s.is_busy() && s.doc.as_ref().is_some_and(|doc| !doc.layers.is_empty());
     let export = primary_button("export", "Export PSD", t, can_export);
     let export = if can_export { export.on_press(|s: &mut State| s.export_project()) } else { export };
     let open = button("open-other", "Open…", t, !s.is_busy());
     let open = if s.is_busy() { open } else { open.on_press(|_: &mut State, tx: &mut Tx| super::open_file_dialog(tx)) };
-    row().key("toolbar").w_full().h(44.0).px(12.0).gap(12.0).items_center().fill(t.card)
+    let split_label = if s.doc.as_ref().is_some_and(|doc| doc.has_split) { "Re-split…" } else { "Split layers…" };
+    let split = button("split-layers", split_label, t, !s.is_busy());
+    let split = if s.is_busy() { split } else { split.on_press(|s: &mut State| s.split_panel_open = true) };
+    row().key("toolbar").w_full().h(44.0 + insets.top).pt(insets.top).pl(insets.leading.max(12.0)).pr(12.0)
+        .gap(12.0).items_center().fill(t.card).window_drag()
         .child(open)
+        .child(split)
         .child(separator(t))
         .child(tools)
         .child(size)

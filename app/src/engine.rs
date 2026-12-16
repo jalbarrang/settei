@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use settei_core::fill::{FillSummary, NanoBanana, fill_hidden_parts};
 use settei_core::picture::load_picture;
-use settei_core::project::{ExportSummary, VISIBLE_ALPHA, create_project, export_project};
+use settei_core::project::{ExportSummary, VISIBLE_ALPHA, create_empty_project, create_project, export_project};
 use settei_core::sam::{PointLabel, Sam};
 use settei_core::split::{SplitModels, split_picture};
 use settei_core::{sam, split};
@@ -16,6 +16,7 @@ const WHITE: f32 = 255.0;
 
 pub enum EngineRequest {
     Hello,
+    Prepare { image: PathBuf, project: PathBuf },
     Split { image: PathBuf, project: PathBuf },
     Open { project: PathBuf },
     Select { x: u32, y: u32, pick: usize },
@@ -25,6 +26,7 @@ pub enum EngineRequest {
 
 pub enum EngineResult {
     Hello { split_model: Result<(), String>, segment_anything: Result<(), String>, fal_key_ready: bool },
+    Prepared,
     Split,
     Opened,
     Selection { mask_by_pixel: Vec<bool> },
@@ -66,6 +68,7 @@ impl Worker {
                 segment_anything: sam::find_models(&self.models.folder(ModelKind::Selection)).map(drop).map_err(|error| error.to_string()),
                 fal_key_ready: self.fal_key.is_some(),
             }),
+            EngineRequest::Prepare { image, project } => self.prepare(&image, &project),
             EngineRequest::Split { image, project } => self.split(&image, &project),
             EngineRequest::Open { project } => self.open(&project),
             EngineRequest::Select { x, y, pick } => self.select(x, y, pick),
@@ -81,6 +84,12 @@ impl Worker {
                     .map_err(|error| error.to_string())
             }
         }
+    }
+
+    fn prepare(&mut self, image: &Path, project: &Path) -> Result<EngineResult, String> {
+        self.progress("Reading the picture");
+        create_empty_project(project, image).map_err(|error| error.to_string())?;
+        Ok(EngineResult::Prepared)
     }
 
     fn split(&mut self, image: &Path, project: &Path) -> Result<EngineResult, String> {

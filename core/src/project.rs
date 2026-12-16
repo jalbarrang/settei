@@ -11,7 +11,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use crate::cleanup::{self, Layer, SOLID_ALPHA, owners};
 use crate::mask::Mask;
 use crate::onnx::Error;
-use crate::picture::{Rgba, save_gray_png, save_png};
+use crate::picture::{Rgba, load_picture, save_gray_png, save_png};
 use crate::psd::{PsdLayer, encode_psd};
 use crate::report::{measure, write_report_page};
 use crate::split::Split;
@@ -239,6 +239,23 @@ pub fn create_project(project: &Path, image: &Path, split: &Split) -> Result<Pro
     Ok(meta)
 }
 
+pub fn create_empty_project(project: &Path, image: &Path) -> Result<ProjectMeta, Error> {
+    std::fs::create_dir_all(project)?;
+    let source = load_picture(image)?;
+    save_png(&project.join("source.png"), &source)?;
+    save_gray_png(&project.join("owner.png"), source.width, source.height, vec![0; source.pixel_count()])?;
+    let meta = ProjectMeta {
+        version: 1,
+        image: image.to_string_lossy().into_owned(),
+        width: source.width,
+        height: source.height,
+        next_id: 0,
+        layers: Vec::new(),
+    };
+    std::fs::write(project.join("settei.json"), serde_json::to_string_pretty(&meta)?)?;
+    Ok(meta)
+}
+
 fn read_owner_map(project: &Path) -> Result<Vec<i32>, Error> {
     let owner = image::open(project.join("owner.png"))?.to_luma8();
     Ok(owner.into_raw().iter().map(|&v| i32::from(v) - 1).collect())
@@ -252,7 +269,12 @@ pub struct BuiltLayers {
 
 pub fn build_layers(project: &Path) -> Result<BuiltLayers, Error> {
     let meta = read_meta(project)?;
-    let (source, raw) = load_layer_folder(&project.join(SPLIT_FOLDER))?;
+    let split_folder = project.join(SPLIT_FOLDER);
+    let (source, raw) = if split_folder.join("layers.json").exists() {
+        load_layer_folder(&split_folder)?
+    } else {
+        (load_picture(&project.join("source.png"))?, Vec::new())
+    };
     let (width, height) = source.size();
     let raw_owner = owners(&raw);
     let owner = read_owner_map(project)?;

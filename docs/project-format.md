@@ -1,15 +1,16 @@
 # Project format
 
 A Settei project is a folder next to the source picture: opening `teio.png` creates
-`teio.settei/` beside it the first time. Opening the picture again, or opening the folder
-directly, reopens the existing project. Edits save as you go.
+`teio.settei/` beside it the first time, with the picture and no layers yet. Opening the
+picture again, or opening the folder directly, reopens the existing project. Edits save as
+you go. Running the optional layer split rewrites the project with the model layers.
 
 ```
 teio.settei/
 ├── settei.json     layers (id, name, colour), back to front
 ├── source.png    the picture at the model's size (straight-alpha RGBA)
 ├── owner.png     which layer owns each pixel (layer id + 1, 0 = nobody)
-├── split/        raw i-See-through output
+├── split/        raw i-See-through output (only after Run split)
 ├── export/       layers.psd, layers.zip, layers.json, report/
 └── filled/       export/ with hidden parts painted (optional)
 ```
@@ -43,7 +44,8 @@ teio.settei/
   layer id + 1 for the owning layer, or 0 for no layer. The Rust document uses `-1`
   (`NO_LAYER`) internally for "nobody owns this pixel". Only visible pixels are ever owned.
 
-- **`split/`** is the raw i-See-through output, kept so export can rebuild layer images:
+- **`split/`** is the raw i-See-through output, made when the optional layer split runs, kept
+  so export can rebuild layer images:
   `layers.json` (the non-empty layers, back to front), `src_img.png` (the model canvas) and
   `layers/<tag>.png`. Projects made by the old Python engine keep the same `layers.json`
   next to a `layers.zip`; `settei-core` reads both.

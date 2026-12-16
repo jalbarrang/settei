@@ -17,11 +17,12 @@ worker thread and talks to it with typed requests (see [Engine](engine.md)).
 | `app/src/engine.rs` | Runs `settei-core` on a worker thread: typed requests in, progress and results out. |
 | `app/src/ui/mod.rs` | Shared view shell and reusable widget builders. One file per screen area. |
 | `app/src/ui/welcome.rs` | First screen: what Settei does, open button, model and engine status. |
-| `app/src/ui/toolbar.rs` | Top bar: tools, brush size, view, zoom, undo, settings, export. |
+| `app/src/ui/toolbar.rs` | Top bar: open, split layers, tools, brush size, view, zoom, undo, settings, export. |
+| `app/src/ui/split.rs` | Optional Split into layers panel: model folder chooser, check status, Skip and Run split. |
 | `app/src/ui/canvas.rs` | Picture display, pointer and gesture handling. |
 | `app/src/ui/sidebar.rs` | Right panel: layer list with buttons, export results, optional Nano Banana step. |
 | `app/src/ui/status.rs` | Bottom line: errors first, then progress, then pointer info and tool help. |
-| `app/src/ui/settings.rs` | Settings sheet: a model folder per kind with its check result, and the fal.ai key (kept in the system keychain). |
+| `app/src/ui/settings.rs` | Settings sheet: a model folder per kind with its check result, and the fal.ai key (kept in the system keychain). Also opens folder choosers for both panels. |
 
 The Rust code follows the [comment policy](comment-policy.md): it has no comments, and
 intent is expressed through names, types and structure. This folder is the documentation.
@@ -96,7 +97,8 @@ with 8-pixel cells in two light greys, blending source RGB by source alpha.
 | `ActiveLayer` | The active layer tinted with its colour; other layers dimmed toward the checkerboard. |
 | `PictureOnly` | The picture as it is, without ownership tinting. |
 
-In all tinted views, unowned visible pixels tint red (`UNOWNED_PIXEL_TINT`). The current
+In all tinted views, unowned visible pixels tint red (`UNOWNED_PIXEL_TINT`) once the document
+has at least one layer, so a freshly opened, unsplit picture shows as it is. The current
 Segment Anything selection tints cyan (`SELECTION_PIXEL_TINT`) over any view. Unowned
 pixels and selection overlays are drawn directly on the canvas buffer; `Pixels` keeps its own
 copy, and the app hands it only the rows that changed (`update_rects`).
@@ -107,7 +109,9 @@ clamped to `MIN_ZOOM` (0.1) and `MAX_ZOOM` (16.0). Zooming keeps the picture poi
 pointer fixed.
 
 The brush outline is drawn as two rings, a dark one slightly outside and a light one on the
-radius, so it stays visible on any picture colour.
+radius, so it stays visible on any picture colour. The canvas viewport sets `Spring::NONE` on
+its layout motion so panning and the brush ring track the pointer 1:1 instead of gliding on
+Rune's default layout spring, which children such as the picture and rings inherit.
 
 ## State and actions
 
@@ -116,20 +120,26 @@ display image, tool/view settings, viewport transform, selection and stroke stat
 naming fields, settings sheet fields, and export/fill results.
 
 - `State::open_picture_or_project` opens an existing `.settei` folder, opens the
-  `<name>.settei/` sibling of a picture if it exists, or asks the engine to split the picture
-  into that folder for the first time.
+  `<name>.settei/` sibling of a picture if it exists, or asks the engine to prepare that
+  folder from the picture without running a model. The Split into layers panel opens so the
+  user can choose the model folder and run the optional split.
+- `State::run_split` sends the split request for the open project's `source.png`, so a moved
+  or renamed original picture never breaks Re-split. When the split finishes, `load_project`
+  reloads the project from disk without saving the stale in-memory document first, and leaves
+  the current document in place if reading the new files fails. Opening a project clears the
+  split panel; `State::split_model_ready` reports whether the layer model folder has its files.
 - `State::open_project` saves the project being left, loads the new one, resets selection,
   export and fill state, starts drawing it, and asks the engine to open it.
 - `State::redraw_region` recomputes the look and updates the changed rectangle of the
   display image; `redraw_all` redraws the full picture.
-- `State::is_busy` is true while a split, export or hidden-part fill is pending, which drives
-  disabled buttons.
+- `State::is_busy` is true while a picture prepare, split, export or hidden-part fill is
+  pending, which drives disabled buttons.
 - Zoom, fit and brush-size controls share constants and methods so the toolbar and keyboard
   produce the same result. Brush radius steps by a factor of 1.25 between 1.0 and 120.0.
 - `process_engine_replies` drains the engine channel and returns whether anything changed.
   Replies are matched to `PendingJob` entries by request id, and `finish_job` matches each
   job with its typed `EngineResult`.
-- `open_picture_or_project` sets a working message while splitting. Opening a project clears
+- `open_picture_or_project` sets a working message while preparing. Opening a project clears
   stale export and fill results and resets SAM readiness until the engine replies.
 
 ## UI structure
@@ -148,3 +158,7 @@ The status bar always prioritises `error_message`, then `working_message`, then
 `notice_message`, and finally a tool hint. It can also show a dismiss button and the layer
 under the pointer. The settings sheet is an overlay with a modal scrim; the welcome screen
 shows engine startup state and model/key readiness.
+
+The toolbar band is 44 points tall plus the window chrome's top inset. It pads past
+`ChromeInsets.top` and leading because the window's own controls (macOS traffic lights) sit
+over it, and the same row doubles as the window drag band.
