@@ -21,6 +21,8 @@ pub struct Layer {
     pub name: String,
     #[serde(rename = "colour")]
     pub colour_hex: String,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 impl Layer {
@@ -280,8 +282,17 @@ impl Doc {
             .and_then(|layer_id| self.layer_index(layer_id))
             .map_or(self.layers.len(), |index| index + 1);
         let colour_hex = LAYER_PALETTE[id as usize % LAYER_PALETTE.len()].to_string();
-        self.layers.insert(insert_at, Layer { id, name: name.to_string(), colour_hex });
+        self.layers.insert(insert_at, Layer { id, name: name.to_string(), colour_hex, locked: false });
         id
+    }
+
+    pub fn set_layer_locked(&mut self, id: LayerId, locked: bool) {
+        let Some(index) = self.layer_index(id) else { return };
+        if self.layers[index].locked == locked {
+            return;
+        }
+        self.record_undo_snapshot();
+        self.layers[index].locked = locked;
     }
 
     pub fn rename_layer(&mut self, id: LayerId, name: &str) {
@@ -392,7 +403,7 @@ mod tests {
             }
         }
         let owner_by_pixel = (0..16).map(|index| if index % 4 < 2 { 0 } else { NO_LAYER }).collect();
-        let layers = vec![Layer { id: 0, name: "body".into(), colour_hex: "#ff0000".into() }];
+        let layers = vec![Layer { id: 0, name: "body".into(), colour_hex: "#ff0000".into(), locked: false }];
         Doc {
             dir: PathBuf::new(),
             image_path: String::new(),

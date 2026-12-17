@@ -50,9 +50,13 @@ fn model_row(s: &State, t: &Theme, kind: ModelKind) -> El {
     let enabled = !s.is_busy();
     let choose = button(key, "Choose folder…", t, enabled);
     let choose = if enabled { choose.on_press(move |_: &mut State, tx: &mut Tx| choose_model_folder(tx, kind)) } else { choose };
+    let can_clear = enabled && s.model_folders.is_chosen(kind);
+    let clear = button(&format!("clear-{key}"), "Clear", t, can_clear);
+    let clear = if can_clear { clear.on_press(move |s: &mut State| s.clear_model_folder(kind)) } else { clear };
     col().gap(4.0)
         .child(row().gap(8.0).items_center()
             .child(text(title).font(type_::BODY).color(t.text).grow(1.0))
+            .child(clear)
             .child(choose))
         .child(label(s.model_folders.folder(kind).display().to_string(), t).truncate())
         .child(label(needs, t))

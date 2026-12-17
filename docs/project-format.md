@@ -7,7 +7,7 @@ you go. Running the optional layer split rewrites the project with the model lay
 
 ```
 teio.settei/
-├── settei.json     layers (id, name, colour), back to front
+├── settei.json     layers (id, name, colour, locked), back to front
 ├── source.png    the picture at the model's size (straight-alpha RGBA)
 ├── owner.png     which layer owns each pixel (layer id + 1, 0 = nobody)
 ├── split/        raw i-See-through output (only after Run split)
@@ -27,13 +27,14 @@ teio.settei/
     "height": 1024,
     "next_id": 7,
     "layers": [
-      {"id": 0, "name": "back hair", "colour": "#e6194b"}
+      {"id": 0, "name": "back hair", "colour": "#e6194b", "locked": false}
     ]
   }
   ```
 
   `layers` is ordered back to front. `id` is a `u16` layer id; `next_id` is the next unused
-  id. `colour` is `#rrggbb`, the tint used for that layer in the editor. The Rust side reads
+  id. `colour` is `#rrggbb`, the tint used for that layer in the editor. `locked` is optional
+  (defaults to `false`); a locked layer rejects pixel edits and deletion. The Rust side reads
   and writes `settei.json` and `owner.png`; `settei-core` writes the remaining files.
 
 - **`source.png`** is the picture at the model's canvas size in straight-alpha RGBA. A

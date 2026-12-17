@@ -12,6 +12,31 @@ pub struct ModelFolders {
     pub selection: Option<PathBuf>,
 }
 
+/// Everything Settei keeps between runs, written to `settings.json`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(flatten)]
+    pub models: ModelFolders,
+    #[serde(default)]
+    pub recent_projects: Vec<PathBuf>,
+}
+
+impl Settings {
+    pub fn load() -> Settings {
+        settings_dir()
+            .and_then(|dir| std::fs::read(dir.join(SETTINGS_FILE)).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let dir = settings_dir().ok_or("cannot find a folder for Settei's settings")?;
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+        let json = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
+        std::fs::write(dir.join(SETTINGS_FILE), json).map_err(|error| error.to_string())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelKind {
     Layers,
@@ -39,20 +64,6 @@ fn settings_dir() -> Option<PathBuf> {
 }
 
 impl ModelFolders {
-    pub fn load() -> ModelFolders {
-        settings_dir()
-            .and_then(|dir| std::fs::read(dir.join(SETTINGS_FILE)).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save(&self) -> Result<(), String> {
-        let dir = settings_dir().ok_or("cannot find a folder for Settei's settings")?;
-        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-        let json = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
-        std::fs::write(dir.join(SETTINGS_FILE), json).map_err(|error| error.to_string())
-    }
-
     pub fn folder(&self, kind: ModelKind) -> PathBuf {
         match kind {
             ModelKind::Layers => self.layers.clone().unwrap_or_else(|| default_models_dir().join(LAYER_MODEL_SUBFOLDER)),
@@ -64,6 +75,20 @@ impl ModelFolders {
         match kind {
             ModelKind::Layers => self.layers = Some(folder),
             ModelKind::Selection => self.selection = Some(folder),
+        }
+    }
+
+    pub fn clear(&mut self, kind: ModelKind) {
+        match kind {
+            ModelKind::Layers => self.layers = None,
+            ModelKind::Selection => self.selection = None,
+        }
+    }
+
+    pub fn is_chosen(&self, kind: ModelKind) -> bool {
+        match kind {
+            ModelKind::Layers => self.layers.is_some(),
+            ModelKind::Selection => self.selection.is_some(),
         }
     }
 }
@@ -78,7 +103,19 @@ mod tests {
         assert!(folders.folder(ModelKind::Layers).ends_with(LAYER_MODEL_SUBFOLDER));
         folders.set(ModelKind::Selection, PathBuf::from("/models/sam2.1-large"));
         assert_eq!(folders.folder(ModelKind::Selection), PathBuf::from("/models/sam2.1-large"));
+        assert!(folders.is_chosen(ModelKind::Selection));
+        folders.clear(ModelKind::Selection);
+        assert!(!folders.is_chosen(ModelKind::Selection));
+        assert!(folders.folder(ModelKind::Selection).ends_with(SELECTION_MODEL_SUBFOLDER));
         let json = serde_json::to_string(&folders).unwrap();
         assert_eq!(serde_json::from_str::<ModelFolders>(&json).unwrap(), folders);
+    }
+
+    #[test]
+    fn settings_read_old_files_without_recent_projects() {
+        let old = r#"{"layers":"/models/layers","selection":null}"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(settings.models.layers, Some(PathBuf::from("/models/layers")));
+        assert!(settings.recent_projects.is_empty());
     }
 }

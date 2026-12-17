@@ -3,6 +3,7 @@ use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use super::{button, divider, format_count, heading, label, primary_button};
 use crate::doc::LayerStackDirection;
+use crate::ui::icons;
 use crate::state::{LayerNaming, State};
 
 pub fn view(s: &State, t: &Theme) -> El {
@@ -14,6 +15,8 @@ pub fn view(s: &State, t: &Theme) -> El {
         let selected = s.active_layer == Some(id);
         let [red, green, blue] = layer.rgb();
         let pixel_count = counts.get(id as usize).copied().unwrap_or(0);
+        let locked = layer.locked;
+        let lock_label = if locked { "Unlock layer" } else { "Lock layer" };
         list = list.child(
             row().key(format!("layer-{id}")).role("option").label(layer.name.clone()).checked(selected)
                 .h(28.0).px(8.0).gap(8.0).items_center().radius(radius::SM)
@@ -22,7 +25,14 @@ pub fn view(s: &State, t: &Theme) -> El {
                 .on_press(move |s: &mut State| s.set_active_layer(id))
                 .child(el().size(12.0, 12.0).radius(3.0).fill(Color::srgb_u8(red, green, blue)))
                 .child(text(layer.name.clone()).font(type_::BODY).color(t.text).grow(1.0).truncate())
-                .child(text(if pixel_count == 0 { "empty".into() } else { format_count(pixel_count) }).font(type_::LABEL).color(t.text_secondary)),
+                .child(text(if pixel_count == 0 { "empty".into() } else { format_count(pixel_count) }).font(type_::LABEL).color(t.text_secondary))
+                .child(compact_icon_button(&format!("layer-lock-{id}"), lock_label, if locked { &icons::LOCK } else { &icons::LOCK_OPEN }, if locked { t.text } else { t.text_secondary }, t)
+                    .on_press(move |s: &mut State| s.toggle_layer_lock(id)))
+                .child(compact_icon_button(&format!("layer-rename-{id}"), "Rename", &icons::PENCIL, t.text_secondary, t).on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.start_naming(LayerNaming::RenameLayer(id));
+                    tx.focus("layer-name", true);
+                }))
+                .child(compact_icon_button(&format!("layer-delete-{id}"), "Delete", &icons::TRASH, t.text_secondary, t).on_press(move |s: &mut State| s.delete_layer(id))),
         );
     }
     let unowned = doc.unowned_visible_pixel_count();
@@ -35,17 +45,12 @@ pub fn view(s: &State, t: &Theme) -> El {
         }));
     if let Some(id) = active {
         layer_buttons = layer_buttons
-            .child(button("layer-rename", "Rename", t, true).on_press(move |s: &mut State, tx: &mut Tx| {
-                s.start_naming(LayerNaming::RenameLayer(id));
-                tx.focus("layer-name", true);
-            }))
-            .child(button("layer-up", "↑", t, true).label("Move to front").on_press(move |s: &mut State| {
+            .child(super::icon_button("layer-up", "Move to front", &icons::ARROW_UP, t, true).on_press(move |s: &mut State| {
                 s.move_layer_in_stack(id, LayerStackDirection::TowardFront);
             }))
-            .child(button("layer-down", "↓", t, true).label("Move to back").on_press(move |s: &mut State| {
+            .child(super::icon_button("layer-down", "Move to back", &icons::ARROW_DOWN, t, true).on_press(move |s: &mut State| {
                 s.move_layer_in_stack(id, LayerStackDirection::TowardBack);
-            }))
-            .child(button("layer-delete", "Delete", t, true).on_press(move |s: &mut State| s.delete_layer(id)));
+            }));
     }
     let mut panel = col().key("sidebar").w(280.0).h_full().padding(12.0).gap(10.0).fill(t.card).border(1.0, t.card_border)
         .child(heading("LAYERS (FRONT ON TOP)", t))
@@ -74,6 +79,13 @@ pub fn view(s: &State, t: &Theme) -> El {
         panel = panel.child(label("Pick a layer to paint into.", t));
     }
     panel.child(divider(t)).child(export_section(s, t))
+}
+
+/// Small square button used for per-layer actions.
+fn compact_icon_button(key: &str, label: &str, glyph: &'static rune::Icon, colour: Color, t: &Theme) -> El {
+    el().key(key.to_string()).role("button").label(label.to_string()).size(22.0, 22.0).center().radius(radius::SM)
+        .fill(Color::TRANSPARENT).hover(t.hover).cursor(Cursor::Pointer)
+        .child(rune::icon(glyph, 14.0).color(colour))
 }
 
 fn export_section(s: &State, t: &Theme) -> El {

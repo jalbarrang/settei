@@ -17,7 +17,7 @@ worker thread and talks to it with typed requests (see [Engine](engine.md)).
 | `app/src/engine.rs` | Runs `settei-core` on a worker thread: typed requests in, progress and results out. |
 | `app/src/ui/mod.rs` | Shared view shell and reusable widget builders. One file per screen area. |
 | `app/src/ui/welcome.rs` | First screen: what Settei does, open button, model and engine status. |
-| `app/src/ui/toolbar.rs` | Top bar: open, split layers, tools, brush size, view, zoom, undo, settings, export. |
+| `app/src/ui/toolbar.rs` | Toolbar under the title bar: open, split layers, tools, brush size, view, zoom, undo, settings, export. |
 | `app/src/ui/split.rs` | Optional Split into layers panel: model folder chooser, check status, Skip and Run split. |
 | `app/src/ui/canvas.rs` | Picture display, pointer and gesture handling. |
 | `app/src/ui/sidebar.rs` | Right panel: layer list with buttons, export results, optional Nano Banana step. |
@@ -157,8 +157,10 @@ callbacks. Shared builders in `ui/mod.rs` supply consistent controls:
 The status bar always prioritises `error_message`, then `working_message`, then
 `notice_message`, and finally a tool hint. It can also show a dismiss button and the layer
 under the pointer. The settings sheet is an overlay with a modal scrim; the welcome screen
-shows engine startup state and model/key readiness.
+shows engine startup state, model/key readiness, and the last eight opened projects
+(remembered in `settings.json` next to the model folders).
 
-The toolbar band is 44 points tall plus the window chrome's top inset. It pads past
-`ChromeInsets.top` and leading because the window's own controls (macOS traffic lights) sit
-over it, and the same row doubles as the window drag band.
+The window draws its own 38-point title bar above the body, filled like the background and
+bordered at the bottom. It is the drag band and holds only the window controls (macOS traffic
+lights), so it pads past `ChromeInsets.top`. The 44-point toolbar sits below it, as the first
+row of the body, with no chrome insets.

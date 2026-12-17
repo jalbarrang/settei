@@ -1,4 +1,5 @@
 mod canvas;
+mod icons;
 mod settings;
 mod sidebar;
 mod split;
@@ -7,7 +8,7 @@ mod toolbar;
 mod welcome;
 
 use rune::tok::{self, Theme, radius, type_};
-use rune::{Color, Cursor, Cx, El, FileDialogOptions, Tx, col, el, row, text};
+use rune::{ChromeInsets, Color, Cursor, Cx, El, FileDialogOptions, Icon, Tx, col, el, row, text};
 
 use crate::state::State;
 
@@ -18,7 +19,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let insets = cx.chrome_insets();
     let body = if s.doc.is_some() {
         col().w_full().grow(1.0).min_h(0.0)
-            .child(toolbar::view(s, &t, insets))
+            .child(toolbar::view(s, &t))
             .child(row().w_full().grow(1.0).min_h(0.0).child(canvas::view(s, &t)).child(sidebar::view(s, &t)))
     } else {
         welcome::view(s, &t)
@@ -29,6 +30,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s.open_picture_or_project(path);
             }
         })
+        .child(titlebar(insets, &t))
         .child(body)
         .child(status::view(s, &t));
     if s.settings_open {
@@ -37,6 +39,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(split::view(s, &t));
     }
     root
+}
+
+/// Empty top band holding the window controls; it only drags the window.
+fn titlebar(insets: ChromeInsets, t: &Theme) -> El {
+    row().key("titlebar").w_full().h(insets.height + insets.top).pt(insets.top)
+        .fill(t.bg).border_sides([0.0, 0.0, 1.0, 0.0], t.card_border).window_drag()
 }
 
 pub fn open_file_dialog(tx: &mut Tx) {
@@ -59,6 +67,15 @@ pub fn button(key: &str, label: &str, t: &Theme, enabled: bool) -> El {
         .hover(if enabled { t.hover } else { t.card })
         .cursor(if enabled { Cursor::Pointer } else { Cursor::Default })
         .child(text(label.to_string()).font(type_::LABEL).color(if enabled { t.text } else { t.text_secondary.alpha(0.5) }))
+}
+
+/// Square button showing only an icon; `label` is its accessible name and tooltip.
+pub fn icon_button(key: &str, label: &str, glyph: &'static Icon, t: &Theme, enabled: bool) -> El {
+    el().key(key.to_string()).role("button").label(label.to_string()).size(28.0, 28.0).center().radius(radius::SM)
+        .fill(t.card).border(1.0, t.card_border)
+        .hover(if enabled { t.hover } else { t.card })
+        .cursor(if enabled { Cursor::Pointer } else { Cursor::Default })
+        .child(rune::icon(glyph, 14.0).color(if enabled { t.text } else { t.text_secondary.alpha(0.5) }))
 }
 
 pub fn primary_button(key: &str, label: &str, t: &Theme, enabled: bool) -> El {

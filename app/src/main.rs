@@ -5,13 +5,16 @@ mod render;
 mod state;
 mod ui;
 
-use rune::{AppSpec, Key, KeyEvent, Tx};
+use rune::{App, AppSpec, Key, KeyEvent, Titlebar, Tx};
 
 use render::View;
 use state::{State, Tool};
 
+/// Height of the empty title bar that holds the macOS traffic lights.
+const TITLEBAR_HEIGHT: f32 = 38.0;
+
 fn main() {
-    rune::run(AppSpec::<State> {
+    App::new(AppSpec::<State> {
         min_size: Some((900.0, 560.0)),
         setup: Some(|s, waker| {
             s.waker = Some(waker);
@@ -23,7 +26,9 @@ fn main() {
         on_key: Some(handle_keyboard_shortcut),
         scenes: &[("welcome", |_| {}), ("editor", editor_scene)],
         ..AppSpec::new("Settei", (1280.0, 820.0), State::default, ui::view)
-    });
+    })
+    .titlebar(Titlebar::new(TITLEBAR_HEIGHT))
+    .run();
 }
 
 fn handle_keyboard_shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {

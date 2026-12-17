@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use rune::{Pixels, TextEdit, Waker};
 use settei_core::fill::FillOutcome;
 
-use crate::config::{ModelFolders, ModelKind};
+use crate::config::{ModelFolders, ModelKind, Settings};
 use crate::doc::{Brush, BrushMode, Doc, LayerId, LayerStackDirection, PixelRect};
 use crate::engine::{Engine, EngineReply, EngineRequest, EngineResult};
 use crate::render::{self, RenderLook, View};
@@ -17,6 +17,7 @@ const BRUSH_SIZE_STEP_FACTOR: f32 = 1.25;
 const MIN_BRUSH_RADIUS: f32 = 1.0;
 const MAX_BRUSH_RADIUS: f32 = 120.0;
 const FIT_MARGIN_POINTS: f32 = 20.0;
+const MAX_RECENT_PROJECTS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -119,6 +120,7 @@ pub struct State {
     pub fal_key_edit: TextEdit,
     pub has_fal_key: bool,
     pub model_folders: ModelFolders,
+    pub recent_projects: Vec<PathBuf>,
 
     pub export_summary: Option<ExportInfo>,
     pub fill_layer_names: BTreeSet<String>,
@@ -127,6 +129,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
+        let settings = Settings::load();
         State {
             waker: None,
             engine: None,
@@ -158,7 +161,13 @@ impl Default for State {
             settings_open: false,
             fal_key_edit: TextEdit::default(),
             has_fal_key: false,
-            model_folders: ModelFolders::load(),
+            model_folders: settings.models,
+            recent_projects: settings
+                .recent_projects
+                .into_iter()
+                .filter(|dir| dir.join("settei.json").exists())
+                .take(MAX_RECENT_PROJECTS)
+                .collect(),
             export_summary: None,
             fill_layer_names: BTreeSet::new(),
             filled_folder: None,
@@ -353,6 +362,7 @@ impl State {
                 self.split_panel_open = false;
                 self.fit_pending = true;
                 self.redraw_all();
+                self.remember_recent_project(dir);
                 self.send_engine_request(EngineRequest::Open { project: dir.to_path_buf() }, PendingJob::OpenProject);
             }
             Err(error) => self.error_message = Some(format!("Could not open {}: {error}", dir.display())),
@@ -511,15 +521,28 @@ impl State {
     }
 
     pub fn assign_selection_to_active_layer(&mut self) {
-        let (Some(selection_mask), Some(active_layer)) = (self.selection_mask.take(), self.active_layer) else {
+        let Some(active_layer) = self.active_layer else { return };
+        if self.active_layer_is_locked() {
             return;
-        };
+        }
+        let Some(selection_mask) = self.selection_mask.take() else { return };
         if let Some(doc) = &mut self.doc {
             doc.assign_selection_to_layer(active_layer, &selection_mask);
         }
         self.selection_pieces.clear();
         self.save_current_document();
         self.redraw_all();
+    }
+
+    /// True when the active layer is locked; shows a notice explaining why nothing happened.
+    fn active_layer_is_locked(&mut self) -> bool {
+        let Some(doc) = &self.doc else { return false };
+        let Some(layer) = self.active_layer.and_then(|id| doc.layer(id)) else { return false };
+        if !layer.locked {
+            return false;
+        }
+        self.notice_message = Some(format!("{} is locked. Unlock it first.", layer.name));
+        true
     }
 
     pub fn selected_pixel_count(&self) -> usize {
@@ -529,7 +552,10 @@ impl State {
     }
 
     pub fn begin_brush_stroke(&mut self, point: [f32; 2], mode: BrushMode) {
-        let (Some(doc), Some(_)) = (&mut self.doc, self.active_layer) else { return };
+        if self.active_layer.is_none() || self.active_layer_is_locked() {
+            return;
+        }
+        let Some(doc) = &mut self.doc else { return };
         doc.record_undo_snapshot();
         self.active_stroke = Some(ActiveStroke { last_point: point, mode });
         self.extend_brush_stroke(point);
@@ -596,8 +622,13 @@ impl State {
     }
 
     pub fn delete_layer(&mut self, id: LayerId) {
-        let Some(doc) = &mut self.doc else { return };
+        let Some(doc) = &self.doc else { return };
         let Some(index) = doc.layers.iter().position(|layer| layer.id == id) else { return };
+        if doc.layers[index].locked {
+            self.notice_message = Some(format!("{} is locked. Unlock it first.", doc.layers[index].name));
+            return;
+        }
+        let Some(doc) = &mut self.doc else { return };
         doc.delete_layer(id);
         self.active_layer = doc
             .layers
@@ -606,6 +637,13 @@ impl State {
             .map(|layer| layer.id);
         self.save_current_document();
         self.redraw_all();
+    }
+
+    pub fn toggle_layer_lock(&mut self, id: LayerId) {
+        let Some(doc) = &mut self.doc else { return };
+        let Some(locked) = doc.layer(id).map(|layer| layer.locked) else { return };
+        doc.set_layer_locked(id, !locked);
+        self.save_current_document();
     }
 
     pub fn move_layer_in_stack(&mut self, id: LayerId, direction: LayerStackDirection) {
@@ -640,10 +678,37 @@ impl State {
 
     pub fn use_model_folder(&mut self, kind: ModelKind, folder: PathBuf) {
         self.model_folders.set(kind, folder);
-        if let Err(error) = self.model_folders.save() {
+        self.save_model_folders();
+    }
+
+    pub fn clear_model_folder(&mut self, kind: ModelKind) {
+        self.model_folders.clear(kind);
+        self.save_model_folders();
+    }
+
+    fn save_model_folders(&mut self) {
+        if let Err(error) = self.save_settings() {
             self.error_message = Some(format!("Could not save the model folder: {error}"));
         }
         self.start_engine();
+    }
+
+    /// Moves `dir` to the front of the recent projects, dropping any older copy.
+    fn remember_recent_project(&mut self, dir: &Path) {
+        let dir = dir.to_path_buf();
+        self.recent_projects.retain(|known| known != &dir);
+        self.recent_projects.insert(0, dir);
+        self.recent_projects.truncate(MAX_RECENT_PROJECTS);
+        if let Err(error) = self.save_settings() {
+            self.error_message = Some(format!("Could not save the settings: {error}"));
+        }
+    }
+
+    fn save_settings(&self) -> Result<(), String> {
+        if cfg!(test) {
+            return Ok(());
+        }
+        Settings { models: self.model_folders.clone(), recent_projects: self.recent_projects.clone() }.save()
     }
 
     pub fn models_ready(&self) -> bool {
