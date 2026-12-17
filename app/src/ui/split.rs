@@ -1,9 +1,9 @@
 use rune::tok::{Theme, radius, type_};
 use rune::{Color, El, Tx, col, el, row, text};
 
-use super::{button, label, primary_button};
+use super::{button, label, primary_button, save_then};
 use crate::config::ModelKind;
-use crate::state::{EngineState, State};
+use crate::state::{AfterSave, EngineState, State};
 
 pub fn view(s: &State, t: &Theme) -> El {
     let folder = s.model_folders.folder(ModelKind::Layers);
@@ -21,7 +21,7 @@ pub fn view(s: &State, t: &Theme) -> El {
     };
     let can_run = s.split_model_ready() && idle && s.doc.is_some();
     let run = primary_button("split-run", "Run split", t, can_run);
-    let run = if can_run { run.on_press(|s: &mut State| s.run_split()) } else { run };
+    let run = if can_run { run.on_press(|s: &mut State, tx: &mut Tx| save_then(s, tx, AfterSave::Split)) } else { run };
     let card = col().key("split-panel").w(500.0).padding(20.0).gap(12.0).radius(radius::LG).fill(t.card).border(1.0, t.card_border)
         .child(text("Split into layers").font(type_::TITLE).color(t.text))
         .child(label(

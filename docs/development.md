@@ -36,7 +36,7 @@ The linter also runs as part of `cargo test --workspace` through the
 
 | Variable | Purpose |
 | --- | --- |
-| `SETTEI_PROJECT` | Project folder used by the headless `editor` scene. |
+| `SETTEI_PROJECT` | Project file or legacy project folder used by the headless `editor` scene. |
 | `SETTEI_NO_ENGINE` | Set to any value to skip starting the engine worker (for snapshots and UI-only runs). |
 | `SETTEI_FIXTURE` | Fixture project for UI tests; defaults to `/tmp/settei-fixture/teio.settei`. |
 | `SETTEI_MODELS` | Default model directory when no folder is chosen in Settings; defaults to `models/` in the workspace. |
@@ -58,20 +58,27 @@ is equivalent.
 
 ## Tests
 
-- `app/src/doc.rs` tests cover the document model without touching the filesystem: painting
-  only visible pixels, erase leaving other layers alone, gap-free fast strokes, undo restoring
-  pixels and layers, and layer restacking stopping at the ends. Its 4x4 fixture has the left
+- `app/src/doc.rs` tests cover the document model: painting only visible pixels, erase
+  leaving other layers alone, gap-free fast strokes, undo restoring pixels and layers, layer
+  restacking stopping at the ends, opening a picture without creating a project, creating
+  one `.settei` archive on the first `save_archive_to` (with `split/` included and derived
+  `export/`/`filled/` excluded), Save As carrying the `split/` folder to the new archive,
+  and legacy project folders still opening and saving in place. Its 4x4 fixture has the left
   half visible, the right half transparent, and layer 0 owning everything visible.
 - `app/src/main.rs` UI tests run on a copy of a fixture project without an engine. The
   fixture is any project made by Settei at `SETTEI_FIXTURE` (default
   `/tmp/settei-fixture/teio.settei`), made by opening a picture in Settei once. If the fixture is
   missing, tests print a skip message and return. Tests cover opening/fitting, brush strokes
-  saving and undoing as one edit, right-click layer picking, and zoom keeping the picture
-  point under the pointer. The window point helper maps picture pixel coordinates to window
-  coordinates using the canvas position, viewport size, pan and zoom.
+  staying unsaved until Save and undoing as one edit, right-click layer picking, and zoom
+  keeping the picture point under the pointer. Opening a picture does not create a project,
+  opening a `.settei` file or a picture next to one opens the archive project, and opening
+  another item while the current document needs saving prompts first and saves before
+  switching. The window point helper maps picture pixel coordinates to window coordinates
+  using the canvas position, viewport size, pan and zoom.
 - `engine_integration_tests` are ignored by default. With `cargo test -- --ignored`,
-  `split_a_picture_into_a_new_project` opens the fixture's source picture as a new picture
-  and checks the new project; `open_select_assign_and_export` opens the fixture, creates a new
+  `split_a_picture_into_a_new_project` opens the fixture's source picture as a new picture,
+  saves it as a chosen `.settei` project file and checks the new archive project;
+  `open_select_assign_and_export` opens the fixture, creates a new
   "ponytail" layer, clicks the middle pixel owned by "back hair", assigns the selection,
   exports, and checks the PSD, hole count and layer names. Both use the real models.
 - `tools/comment-lint` tests the lexer (line, block, doc and nested block comments; comment

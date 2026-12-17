@@ -45,8 +45,7 @@ pub enum EngineState {
 #[derive(Clone, Debug)]
 pub enum PendingJob {
     Hello,
-    PrepareProject { project_dir: PathBuf },
-    SplitProject { project_dir: PathBuf },
+    SplitProject { project_dir: PathBuf, archive_file: Option<PathBuf> },
     OpenProject,
     SegmentAnything {
         x: u32,
@@ -77,6 +76,15 @@ pub struct ExportInfo {
 pub enum LayerNaming {
     NewLayer,
     RenameLayer(LayerId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterSave {
+    Save,
+    OpenPending,
+    Split,
+    Export,
+    FillHiddenParts,
 }
 
 #[derive(Clone, Copy)]
@@ -121,6 +129,7 @@ pub struct State {
     pub has_fal_key: bool,
     pub model_folders: ModelFolders,
     pub recent_projects: Vec<PathBuf>,
+    pub pending_open: Option<PathBuf>,
 
     pub export_summary: Option<ExportInfo>,
     pub fill_layer_names: BTreeSet<String>,
@@ -165,14 +174,47 @@ impl Default for State {
             recent_projects: settings
                 .recent_projects
                 .into_iter()
-                .filter(|dir| dir.join("settei.json").exists())
+                .filter(|path| Doc::is_project(path))
                 .take(MAX_RECENT_PROJECTS)
                 .collect(),
+            pending_open: None,
             export_summary: None,
             fill_layer_names: BTreeSet::new(),
             filled_folder: None,
         }
     }
+}
+
+fn replace_folder(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let parent = destination.parent().ok_or_else(|| std::io::Error::other("folder has no parent"))?;
+    let name = destination.file_name().ok_or_else(|| std::io::Error::other("folder has no name"))?;
+    let mut staging_name = std::ffi::OsString::from(".");
+    staging_name.push(name);
+    staging_name.push(".new");
+    let staging = parent.join(staging_name);
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging)?;
+    }
+    copy_dir_contents(source, &staging)?;
+    if destination.exists() {
+        std::fs::remove_dir_all(destination)?;
+    }
+    std::fs::rename(&staging, destination)?;
+    Ok(())
+}
+
+fn copy_dir_contents(source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_contents(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn stored_fal_key() -> Option<String> {
@@ -202,8 +244,8 @@ impl State {
         };
         self.engine = Some(Engine::spawn(self.model_folders.clone(), key, on_reply));
         self.send_engine_request(EngineRequest::Hello, PendingJob::Hello);
-        if let Some(project) = self.doc.as_ref().map(|doc| doc.dir.clone()) {
-            self.send_engine_request(EngineRequest::Open { project }, PendingJob::OpenProject);
+        if let Some(image) = self.doc.as_ref().map(Doc::engine_image_path) {
+            self.send_engine_request(EngineRequest::Open { image }, PendingJob::OpenProject);
         }
     }
 
@@ -220,8 +262,7 @@ impl State {
             .any(|job| {
                 matches!(
                     job,
-                    PendingJob::PrepareProject { .. }
-                        | PendingJob::SplitProject { .. }
+                    PendingJob::SplitProject { .. }
                         | PendingJob::Export
                         | PendingJob::FillHiddenParts
                 )
@@ -259,13 +300,7 @@ impl State {
             (PendingJob::Hello, EngineResult::Hello { split_model, segment_anything, fal_key_ready }) => {
                 self.engine_state = EngineState::Ready { split_model, segment_anything, fal_key_ready };
             }
-            (PendingJob::PrepareProject { project_dir }, EngineResult::Prepared) => {
-                self.open_project(&project_dir);
-                if self.doc.as_ref().is_some_and(|doc| doc.dir == project_dir) {
-                    self.split_panel_open = true;
-                }
-            }
-            (PendingJob::SplitProject { project_dir }, EngineResult::Split) => self.load_project(&project_dir),
+            (PendingJob::SplitProject { project_dir, archive_file }, EngineResult::Split) => self.finish_split(&project_dir, archive_file),
             (PendingJob::OpenProject, EngineResult::Opened) => self.selection_model_ready = true,
             (
                 PendingJob::SegmentAnything { x, y, adds_to_selection, pick_index, replace_previous },
@@ -281,7 +316,8 @@ impl State {
                 self.selection_pieces.push(SelectionPiece { x, y, adds_to_selection, pick_index, mask_by_pixel });
                 self.rebuild_selection_mask();
             }
-            (PendingJob::Export, EngineResult::Exported(summary)) => {
+            (PendingJob::Export, EngineResult::Exported(mut summary)) => {
+                summary.folder = self.publish_result_folder(&summary.folder);
                 self.export_summary = Some(ExportInfo {
                     folder: summary.folder,
                     layer_count: summary.layers as u64,
@@ -290,7 +326,7 @@ impl State {
                 });
                 self.notice_message = Some("Exported: layers.psd is ready".into());
             }
-            (PendingJob::FillHiddenParts, EngineResult::Filled(summary)) => {
+            (PendingJob::FillHiddenParts, EngineResult::Filled(mut summary)) => {
                 let skipped: Vec<String> = summary
                     .layers
                     .iter()
@@ -299,6 +335,7 @@ impl State {
                         FillOutcome::Filled { .. } => None,
                     })
                     .collect();
+                summary.folder = self.publish_result_folder(&summary.folder);
                 self.filled_folder = Some(summary.folder);
                 self.notice_message = Some(if skipped.is_empty() {
                     "Hidden parts painted: filled/layers.psd is ready".into()
@@ -311,21 +348,41 @@ impl State {
     }
 
     pub fn open_picture_or_project(&mut self, path: &Path) {
-        self.error_message = None;
-        if path.join("settei.json").exists() {
-            return self.open_project(path);
-        }
-        let project_dir = path.with_extension("settei");
-        if project_dir.join("settei.json").exists() {
-            return self.open_project(&project_dir);
-        }
-        if self.engine.is_none() {
-            self.error_message = Some("The engine is not running".into());
+        if self.awaiting_unsaved_decision() {
+            self.pending_open = Some(path.to_path_buf());
             return;
         }
-        self.working_message = Some("Reading the picture".into());
-        let request = EngineRequest::Prepare { image: path.to_path_buf(), project: project_dir.clone() };
-        self.send_engine_request(request, PendingJob::PrepareProject { project_dir });
+        self.open_path_now(path);
+    }
+
+    fn awaiting_unsaved_decision(&self) -> bool {
+        self.doc.as_ref().is_some_and(Doc::needs_save)
+    }
+
+    fn open_path_now(&mut self, path: &Path) {
+        self.error_message = None;
+        if path.is_dir() {
+            return self.load_project(path);
+        }
+        if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("settei")) {
+            return self.load_project(path);
+        }
+        let project = path.with_extension("settei");
+        if project.exists() {
+            return self.load_project(&project);
+        }
+        self.open_picture(path);
+    }
+
+    fn open_picture(&mut self, path: &Path) {
+        match Doc::open_picture(path) {
+            Ok(doc) => {
+                let image = doc.engine_image_path();
+                self.install_document(doc);
+                self.send_engine_request(EngineRequest::Open { image }, PendingJob::OpenProject);
+            }
+            Err(error) => self.error_message = Some(format!("Could not open {}: {error}", path.display())),
+        }
     }
 
     pub fn run_split(&mut self) {
@@ -334,47 +391,157 @@ impl State {
             self.notice_message = Some("Choose the layer split model folder first".into());
             return;
         }
-        let image = doc.dir.join("source.png");
-        let project = doc.dir.clone();
+        let Some(project) = doc.dir.clone() else {
+            self.notice_message = Some("Save the project first".into());
+            return;
+        };
+        let image = project.join("source.png");
+        let archive_file = doc.project_file.clone();
         self.split_panel_open = false;
         self.error_message = None;
         self.working_message = Some("Starting the split".into());
-        self.send_engine_request(EngineRequest::Split { image, project: project.clone() }, PendingJob::SplitProject { project_dir: project });
+        self.send_engine_request(
+            EngineRequest::Split { image, project: project.clone() },
+            PendingJob::SplitProject { project_dir: project, archive_file },
+        );
     }
 
     pub fn open_project(&mut self, dir: &Path) {
-        self.save_current_document();
+        if self.awaiting_unsaved_decision() {
+            self.pending_open = Some(dir.to_path_buf());
+            return;
+        }
         self.load_project(dir);
     }
 
-    fn load_project(&mut self, dir: &Path) {
-        match Doc::open(dir) {
+    fn load_project(&mut self, path: &Path) {
+        match Doc::open(path) {
             Ok(doc) => {
-                self.active_layer = doc.layers.last().map(|layer| layer.id);
-                self.render_buffer = vec![0; (doc.width * doc.height * 4) as usize];
-                self.doc = Some(doc);
-                self.selection_pieces.clear();
-                self.selection_mask = None;
-                self.export_summary = None;
-                self.filled_folder = None;
-                self.fill_layer_names.clear();
-                self.selection_model_ready = false;
-                self.split_panel_open = false;
-                self.fit_pending = true;
-                self.redraw_all();
-                self.remember_recent_project(dir);
-                self.send_engine_request(EngineRequest::Open { project: dir.to_path_buf() }, PendingJob::OpenProject);
+                let image = doc.engine_image_path();
+                self.install_document(doc);
+                self.remember_recent_project(path);
+                self.send_engine_request(EngineRequest::Open { image }, PendingJob::OpenProject);
             }
-            Err(error) => self.error_message = Some(format!("Could not open {}: {error}", dir.display())),
+            Err(error) => self.error_message = Some(format!("Could not open {}: {error}", path.display())),
         }
     }
 
-    fn save_current_document(&mut self) {
-        if let Some(doc) = &mut self.doc
-            && doc.has_unsaved_changes
-            && let Err(error) = doc.save()
-        {
-            self.error_message = Some(format!("Could not save: {error}"));
+    fn finish_split(&mut self, project_dir: &Path, archive_file: Option<PathBuf>) {
+        let previous_image_path = self.doc.as_ref().map(|doc| doc.image_path.clone());
+        match Doc::open(project_dir) {
+            Ok(mut doc) => {
+                if let Some(image_path) = previous_image_path {
+                    doc.image_path = image_path;
+                }
+                doc.project_file = archive_file.clone();
+                if archive_file.is_some() {
+                    doc.has_unsaved_changes = true;
+                    if let Err(error) = doc.save() {
+                        self.error_message = Some(format!("Could not save: {error}"));
+                    }
+                }
+                let image = doc.engine_image_path();
+                self.install_document(doc);
+                let recent = archive_file.unwrap_or_else(|| project_dir.to_path_buf());
+                self.remember_recent_project(&recent);
+                self.send_engine_request(EngineRequest::Open { image }, PendingJob::OpenProject);
+            }
+            Err(error) => self.error_message = Some(format!("Could not open {}: {error}", project_dir.display())),
+        }
+    }
+
+    fn install_document(&mut self, doc: Doc) {
+        self.active_layer = doc.layers.last().map(|layer| layer.id);
+        self.render_buffer = vec![0; (doc.width * doc.height * 4) as usize];
+        self.doc = Some(doc);
+        self.selection_pieces.clear();
+        self.selection_mask = None;
+        self.export_summary = None;
+        self.filled_folder = None;
+        self.fill_layer_names.clear();
+        self.selection_model_ready = false;
+        self.split_panel_open = false;
+        self.fit_pending = true;
+        self.redraw_all();
+    }
+
+    pub fn needs_save_path(&self) -> bool {
+        self.doc.as_ref().is_some_and(|doc| doc.dir.is_none())
+    }
+
+    pub fn save_document(&mut self) {
+        if self.write_document_now() {
+            self.notice_message = Some("Saved".into());
+        }
+    }
+
+    pub fn save_document_to(&mut self, project_path: &Path, after_save: AfterSave) {
+        let result = self.doc.as_mut().map(|doc| doc.save_archive_to(project_path));
+        match result {
+            Some(Ok(())) => {
+                self.remember_recent_project(project_path);
+                match after_save {
+                    AfterSave::Save => self.notice_message = Some(format!("Saved to {}", project_path.display())),
+                    AfterSave::OpenPending => self.discard_and_open_pending(),
+                    AfterSave::Split => self.run_split(),
+                    AfterSave::Export => self.export_project(),
+                    AfterSave::FillHiddenParts => self.fill_hidden_parts(),
+                }
+            }
+            Some(Err(error)) => self.error_message = Some(format!("Could not save: {error}")),
+            None => {}
+        }
+    }
+
+    pub fn run_after_save(&mut self, after_save: AfterSave) {
+        match after_save {
+            AfterSave::Save => self.save_document(),
+            AfterSave::OpenPending => self.save_and_open_pending(),
+            AfterSave::Split => self.run_split(),
+            AfterSave::Export => self.export_project(),
+            AfterSave::FillHiddenParts => self.fill_hidden_parts(),
+        }
+    }
+
+    pub fn save_and_open_pending(&mut self) {
+        if self.write_document_now() {
+            self.discard_and_open_pending();
+        }
+    }
+
+    pub fn discard_and_open_pending(&mut self) {
+        if let Some(path) = self.pending_open.take() {
+            self.open_path_now(&path);
+        }
+    }
+
+    fn write_document_now(&mut self) -> bool {
+        let Some(doc) = self.doc.as_mut() else { return false };
+        match doc.save() {
+            Ok(()) => true,
+            Err(error) => {
+                self.error_message = Some(format!("Could not save: {error}"));
+                false
+            }
+        }
+    }
+
+    fn publish_result_folder(&mut self, folder: &Path) -> PathBuf {
+        let Some(archive) = self.doc.as_ref().and_then(|doc| doc.project_file.clone()) else {
+            return folder.to_path_buf();
+        };
+        let Some(kind) = folder.file_name() else { return folder.to_path_buf() };
+        let mut published_name = archive.file_stem().map_or_else(|| "project".into(), std::ffi::OsStr::to_os_string);
+        published_name.push(".");
+        published_name.push(kind);
+        let destination = archive.with_file_name(published_name);
+        match replace_folder(folder, &destination) {
+            Ok(()) => destination,
+            Err(error) => {
+                let kind_name = kind.to_string_lossy();
+                self.error_message = Some(format!("Could not copy {kind_name} next to the project: {error}"));
+                folder.to_path_buf()
+            }
         }
     }
 
@@ -530,7 +697,6 @@ impl State {
             doc.assign_selection_to_layer(active_layer, &selection_mask);
         }
         self.selection_pieces.clear();
-        self.save_current_document();
         self.redraw_all();
     }
 
@@ -572,9 +738,7 @@ impl State {
     }
 
     pub fn finish_brush_stroke(&mut self) {
-        if self.active_stroke.take().is_some() {
-            self.save_current_document();
-        }
+        self.active_stroke = None;
     }
 
     pub fn undo(&mut self) {
@@ -585,7 +749,6 @@ impl State {
             {
                 self.active_layer = self.doc.as_ref().and_then(|doc| doc.layers.last().map(|layer| layer.id));
             }
-            self.save_current_document();
             self.redraw_all();
         }
     }
@@ -617,7 +780,6 @@ impl State {
             }
             LayerNaming::RenameLayer(id) => doc.rename_layer(id, &name),
         }
-        self.save_current_document();
         self.redraw_all();
     }
 
@@ -635,7 +797,6 @@ impl State {
             .get(index.saturating_sub(1))
             .or(doc.layers.first())
             .map(|layer| layer.id);
-        self.save_current_document();
         self.redraw_all();
     }
 
@@ -643,23 +804,27 @@ impl State {
         let Some(doc) = &mut self.doc else { return };
         let Some(locked) = doc.layer(id).map(|layer| layer.locked) else { return };
         doc.set_layer_locked(id, !locked);
-        self.save_current_document();
     }
 
     pub fn move_layer_in_stack(&mut self, id: LayerId, direction: LayerStackDirection) {
         if let Some(doc) = &mut self.doc {
             doc.move_layer_in_stack(id, direction);
         }
-        self.save_current_document();
     }
 
     pub fn export_project(&mut self) {
-        self.save_current_document();
         if self.doc.as_ref().is_some_and(|doc| doc.layers.is_empty()) {
             self.notice_message = Some("Add or split layers before exporting".into());
             return;
         }
-        let Some(project_dir) = self.doc.as_ref().map(|doc| doc.dir.clone()) else { return };
+        if self.needs_save_path() {
+            self.notice_message = Some("Save the project first".into());
+            return;
+        }
+        if !self.write_document_now() {
+            return;
+        }
+        let Some(project_dir) = self.doc.as_ref().and_then(|doc| doc.dir.clone()) else { return };
         self.export_summary = None;
         self.filled_folder = None;
         self.working_message = Some("Exporting".into());
@@ -667,7 +832,14 @@ impl State {
     }
 
     pub fn fill_hidden_parts(&mut self) {
-        let Some(project_dir) = self.doc.as_ref().map(|doc| doc.dir.clone()) else { return };
+        if self.needs_save_path() {
+            self.notice_message = Some("Save the project first".into());
+            return;
+        }
+        if !self.write_document_now() {
+            return;
+        }
+        let Some(project_dir) = self.doc.as_ref().and_then(|doc| doc.dir.clone()) else { return };
         if self.fill_layer_names.is_empty() {
             return;
         }
@@ -733,5 +905,58 @@ impl State {
             Ok(()) => self.start_engine(),
             Err(error) => self.error_message = Some(format!("Could not save the key: {error}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!(
+            "settei-state-test-{}-{:?}-{name}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn write_test_picture(path: &Path) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut encoder = png::Encoder::new(file, 4, 6);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let pixels: Vec<u8> = (0..24).flat_map(|_| [200, 100, 50, 255]).collect();
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+    }
+
+    #[test]
+    fn exported_results_are_published_next_to_the_archive_file() {
+        let folder = temporary_folder("publish");
+        let picture = folder.join("art.png");
+        write_test_picture(&picture);
+        let archive = folder.join("art.settei");
+        let mut state = State::default();
+        state.open_picture_or_project(&picture);
+        state.save_document_to(&archive, AfterSave::Save);
+        let workspace = state.doc.as_ref().unwrap().dir.clone().unwrap();
+        let export = workspace.join("export");
+        std::fs::create_dir_all(export.join("report")).unwrap();
+        std::fs::write(export.join("layers.psd"), b"psd").unwrap();
+        std::fs::write(export.join("report").join("index.html"), b"report").unwrap();
+        let published = state.publish_result_folder(&export);
+        assert_eq!(published, folder.join("art.export"));
+        assert_eq!(std::fs::read(folder.join("art.export").join("layers.psd")).unwrap(), b"psd");
+        assert!(folder.join("art.export").join("report").join("index.html").exists());
+        std::fs::write(export.join("layers.psd"), b"new").unwrap();
+        let again = state.publish_result_folder(&export);
+        assert_eq!(again, published);
+        assert_eq!(std::fs::read(folder.join("art.export").join("layers.psd")).unwrap(), b"new");
+        state.doc.as_mut().unwrap().project_file = None;
+        let inside_folder = state.publish_result_folder(&export);
+        assert_eq!(inside_folder, export, "legacy folder projects keep export/ inside the folder");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

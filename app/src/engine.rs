@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use settei_core::fill::{FillSummary, NanoBanana, fill_hidden_parts};
 use settei_core::picture::load_picture;
-use settei_core::project::{ExportSummary, VISIBLE_ALPHA, create_empty_project, create_project, export_project};
+use settei_core::project::{ExportSummary, VISIBLE_ALPHA, create_project, export_project};
 use settei_core::sam::{PointLabel, Sam};
 use settei_core::split::{SplitModels, split_picture};
 use settei_core::{sam, split};
@@ -16,9 +16,8 @@ const WHITE: f32 = 255.0;
 
 pub enum EngineRequest {
     Hello,
-    Prepare { image: PathBuf, project: PathBuf },
     Split { image: PathBuf, project: PathBuf },
-    Open { project: PathBuf },
+    Open { image: PathBuf },
     Select { x: u32, y: u32, pick: usize },
     Export { project: PathBuf },
     Fill { project: PathBuf, tags: Vec<String> },
@@ -26,7 +25,6 @@ pub enum EngineRequest {
 
 pub enum EngineResult {
     Hello { split_model: Result<(), String>, segment_anything: Result<(), String>, fal_key_ready: bool },
-    Prepared,
     Split,
     Opened,
     Selection { mask_by_pixel: Vec<bool> },
@@ -68,9 +66,8 @@ impl Worker {
                 segment_anything: sam::find_models(&self.models.folder(ModelKind::Selection)).map(drop).map_err(|error| error.to_string()),
                 fal_key_ready: self.fal_key.is_some(),
             }),
-            EngineRequest::Prepare { image, project } => self.prepare(&image, &project),
             EngineRequest::Split { image, project } => self.split(&image, &project),
-            EngineRequest::Open { project } => self.open(&project),
+            EngineRequest::Open { image } => self.open(&image),
             EngineRequest::Select { x, y, pick } => self.select(x, y, pick),
             EngineRequest::Export { project } => {
                 self.progress("Cleaning up the layers");
@@ -86,12 +83,6 @@ impl Worker {
         }
     }
 
-    fn prepare(&mut self, image: &Path, project: &Path) -> Result<EngineResult, String> {
-        self.progress("Reading the picture");
-        create_empty_project(project, image).map_err(|error| error.to_string())?;
-        Ok(EngineResult::Prepared)
-    }
-
     fn split(&mut self, image: &Path, project: &Path) -> Result<EngineResult, String> {
         if self.split_models.is_none() {
             self.progress("Loading i-See-through");
@@ -105,13 +96,13 @@ impl Worker {
         Ok(EngineResult::Split)
     }
 
-    fn open(&mut self, project: &Path) -> Result<EngineResult, String> {
+    fn open(&mut self, image: &Path) -> Result<EngineResult, String> {
         if self.sam.is_none() {
             self.progress("Loading Segment Anything");
             self.sam = Some(Sam::load(&self.models.folder(ModelKind::Selection)).map_err(|error| error.to_string())?);
         }
         self.progress("Reading the picture for Segment Anything");
-        let source = load_picture(&project.join("source.png")).map_err(|error| error.to_string())?;
+        let source = load_picture(image).map_err(|error| error.to_string())?;
         let on_white: Vec<u8> = source
             .pixels
             .as_chunks::<4>().0.iter()

@@ -120,7 +120,7 @@ jobs never block the window.
 - [Architecture](docs/architecture.md): modules, document model, rendering, state and actions.
 - [Controls](docs/controls.md): every mouse and keyboard shortcut.
 - [Engine](docs/engine.md): the model worker, the `settei-core` modules, export cleanup and Nano Banana fill.
-- [Project format](docs/project-format.md): what a `.settei` folder contains and how it is saved.
+- [Project format](docs/project-format.md): what a `.settei` project file contains and how it is saved.
 - [Development](docs/development.md): tests, parity checks, environment variables and toolchain pins.
 - [Comment policy](docs/comment-policy.md): no comments in Rust code, and the linter that enforces it.
 

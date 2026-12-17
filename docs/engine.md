@@ -13,12 +13,18 @@ time.
 | `EngineRequest` | What the worker does | `EngineResult` |
 | --- | --- | --- |
 | `Hello` | Checks which model files exist and whether a fal.ai key is set. | `Hello { split_model, segment_anything, fal_key_ready }` |
-| `Prepare { image, project }` | Creates the project folder from the picture with source, empty owner map and no layers. No model runs. | `Prepared` |
 | `Split { image, project }` | Loads i-See-through once, splits the picture, rewrites the project folder with the model layers. | `Split` |
-| `Open { project }` | Loads Segment Anything once and encodes `source.png` on white. | `Opened` |
+| `Open { image }` | Loads Segment Anything once and encodes the picture (`source.png` for a project, or the opened picture before its first save) on white. | `Opened` |
 | `Select { x, y, pick }` | Runs the Segment Anything decoder for one click. `pick` steps through its guesses. | `Selection { mask_by_pixel }` |
 | `Export { project }` | Builds layers from the owner map, cleans them up, writes `export/`. | `Exported(ExportSummary)` |
 | `Fill { project, tags }` | Paints hidden parts of the named export layers with Nano Banana, writes `filled/`. | `Filled(FillSummary)` |
+
+The `project` path in requests is the working folder. For a `.settei` archive project the app
+unpacks the archive into a temporary working folder and repacks it on save; `Open { image }`
+takes the picture path directly (`source.png` in that folder for a project, or the opened
+picture before its first save). The app copies an archive project's finished `export/` or
+`filled/` result beside the `.settei` file as `<project name>.export/` or
+`<project name>.filled/`.
 
 Replies arrive on `Engine::replies` as `EngineReply::Progress { text }` (status bar text)
 or `EngineReply::Done { request_id, result }`. Each reply calls the wake function so the UI

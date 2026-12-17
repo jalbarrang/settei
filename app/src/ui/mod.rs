@@ -7,10 +7,13 @@ mod status;
 mod toolbar;
 mod welcome;
 
+use std::path::{Path, PathBuf};
+
 use rune::tok::{self, Theme, radius, type_};
 use rune::{ChromeInsets, Color, Cursor, Cx, El, FileDialogOptions, Icon, Tx, col, el, row, text};
 
-use crate::state::State;
+use crate::doc::Doc;
+use crate::state::{AfterSave, State};
 
 pub const DARK: bool = true;
 
@@ -38,7 +41,79 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.split_panel_open && s.doc.is_some() {
         root = root.child(split::view(s, &t));
     }
+    if s.pending_open.is_some() {
+        root = root.child(unsaved_changes_prompt(s, &t));
+    }
     root
+}
+
+fn unsaved_changes_prompt(s: &State, t: &Theme) -> El {
+    let name = s.doc.as_ref().map(Doc::suggested_project_name).unwrap_or_else(|| "This project".into());
+    let pending = s
+        .pending_open
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map_or_else(|| "another document".into(), |name| name.to_string_lossy().into_owned());
+    let card = col().key("unsaved-prompt").w(460.0).padding(20.0).gap(12.0).radius(radius::LG).fill(t.card).border(1.0, t.card_border)
+        .child(text("Save changes?").font(type_::TITLE).color(t.text))
+        .child(label(format!("{name} has unsaved changes. Save it before opening {pending}?"), t).wrap())
+        .child(row().gap(8.0).child(el().grow(1.0))
+            .child(button("unsaved-cancel", "Cancel", t, true).on_press(|s: &mut State| s.pending_open = None))
+            .child(button("unsaved-discard", "Don't Save", t, true).on_press(|s: &mut State| s.discard_and_open_pending()))
+            .child(primary_button("unsaved-save", "Save", t, true).on_press(|s: &mut State, tx: &mut Tx| save_then(s, tx, AfterSave::OpenPending))));
+    col().key("unsaved-scrim").absolute(0.0, 0.0).w_full().h_full().center().fill(Color::BLACK.alpha(0.5))
+        .modal(true, |s: &mut State| s.pending_open = None)
+        .child(card)
+}
+
+pub fn save_command(s: &mut State, tx: &mut Tx, save_as: bool) {
+    if s.doc.is_none() {
+        return;
+    }
+    if save_as || s.needs_save_path() {
+        show_save_dialog(s, tx, AfterSave::Save);
+    } else {
+        s.save_document();
+    }
+}
+
+pub fn save_then(s: &mut State, tx: &mut Tx, after_save: AfterSave) {
+    if s.needs_save_path() {
+        show_save_dialog(s, tx, after_save);
+    } else {
+        s.run_after_save(after_save);
+    }
+}
+
+fn show_save_dialog(s: &mut State, tx: &mut Tx, after_save: AfterSave) {
+    let Some(doc) = s.doc.as_ref() else { return };
+    let options = FileDialogOptions {
+        title: "Save project".into(),
+        directory: doc.suggested_project_folder(),
+        file_name: Some(doc.suggested_project_name()),
+        confirm_label: Some("Save".into()),
+        ..Default::default()
+    }
+    .filter("Settei project", &["settei"]);
+    tx.save_file(options, move |s: &mut State, result, _| match result {
+        Ok(Some(path)) => s.save_document_to(&project_path_for_save(&path), after_save),
+        Ok(None) => {}
+        Err(error) => s.error_message = Some(error.to_string()),
+    });
+}
+
+fn project_path_for_save(path: &Path) -> PathBuf {
+    if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("settei")) {
+        return path.to_path_buf();
+    }
+    match path.file_name() {
+        Some(name) => {
+            let mut file_name = name.to_os_string();
+            file_name.push(".settei");
+            path.with_file_name(file_name)
+        }
+        None => path.to_path_buf(),
+    }
 }
 
 /// Empty top band holding the window controls; it only drags the window.
@@ -120,4 +195,16 @@ pub fn heading(s: impl Into<String>, t: &Theme) -> El {
 
 pub fn divider(t: &Theme) -> El {
     el().w_full().h(1.0).fill(t.separator)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_name_without_settei_gets_the_file_extension() {
+        assert_eq!(project_path_for_save(Path::new("art")), PathBuf::from("art.settei"));
+        assert_eq!(project_path_for_save(Path::new("art.SETTEI")), PathBuf::from("art.SETTEI"));
+        assert_eq!(project_path_for_save(Path::new("art.settei")), PathBuf::from("art.settei"));
+    }
 }

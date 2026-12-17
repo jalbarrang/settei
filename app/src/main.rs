@@ -32,11 +32,15 @@ fn main() {
 }
 
 fn handle_keyboard_shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.doc.is_none() || s.settings_open || s.split_panel_open || s.layer_naming.is_some() || tx.text_focused() {
+    if s.doc.is_none() || s.settings_open || s.split_panel_open || s.pending_open.is_some() || s.layer_naming.is_some() || tx.text_focused() {
         return false;
     }
     if event.is_command('z') {
         s.undo();
+        return true;
+    }
+    if event.is_command('s') {
+        ui::save_command(s, tx, event.mods.shift);
         return true;
     }
     if event.mods.cmd || event.mods.ctrl {
@@ -113,6 +117,104 @@ mod tests {
         Some(runtime)
     }
 
+    fn temporary_folder(name: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!(
+            "settei-flow-test-{}-{:?}-{name}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn write_test_picture(path: &std::path::Path) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut encoder = png::Encoder::new(file, 4, 6);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let pixels: Vec<u8> = (0..24).flat_map(|_| [200, 100, 50, 255]).collect();
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+    }
+
+    #[test]
+    fn opening_a_picture_does_not_create_a_project() {
+        let folder = temporary_folder("open-picture");
+        let picture = folder.join("art.png");
+        write_test_picture(&picture);
+        let mut state = State::default();
+        state.open_picture_or_project(&picture);
+        let doc = state.doc.as_ref().expect("the picture opens right away");
+        assert!(doc.dir.is_none(), "no project folder is chosen");
+        assert!(doc.layers.is_empty());
+        assert!(state.needs_save_path());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "only the picture is in the folder");
+        assert!(!folder.join("art.settei").exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn opening_a_settei_file_or_a_picture_next_to_one_opens_the_archive_project() {
+        let folder = temporary_folder("open-archive");
+        let picture = folder.join("art.png");
+        write_test_picture(&picture);
+        let project = folder.join("art.settei");
+        let mut state = State::default();
+        state.open_picture_or_project(&picture);
+        state.save_document_to(&project, state::AfterSave::Save);
+        assert!(project.is_file());
+        for open_path in [&project, &picture] {
+            let mut opened = State::default();
+            opened.open_picture_or_project(open_path);
+            let doc = opened.doc.as_ref().expect("the project opens");
+            assert_eq!(doc.project_file.as_deref(), Some(project.as_path()));
+            assert!(doc.dir.as_deref().is_some_and(|workspace| workspace != project.as_path()));
+            assert!(!doc.needs_save());
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_save_buttons_fit_the_default_window() {
+        let folder = temporary_folder("toolbar");
+        let picture = folder.join("art.png");
+        write_test_picture(&picture);
+        let mut state = State::default();
+        state.open_picture_or_project(&picture);
+        let mut rt = Runtime::new(state, ui::view, (1280.0, 820.0), Env { system_dark: true, scale: 2.0 });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        for key in ["save", "save-as", "settings", "export"] {
+            let element = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element {key}"));
+            assert!(element.rect[0] >= 0.0 && element.rect[0] + element.rect[2] <= 1280.0, "{key} rect {:?}", element.rect);
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn saving_before_opening_another_item_writes_the_first_project_then_opens_the_second() {
+        let folder = temporary_folder("save-then-open");
+        let first = folder.join("first.png");
+        let second = folder.join("second.png");
+        write_test_picture(&first);
+        write_test_picture(&second);
+        let mut state = State::default();
+        state.open_picture_or_project(&first);
+        state.open_picture_or_project(&second);
+        assert_eq!(state.pending_open.as_deref(), Some(second.as_path()));
+        assert_eq!(std::path::Path::new(&state.doc.as_ref().unwrap().image_path), first.as_path(), "the first picture stays open until the user decides");
+        let project = folder.join("first.settei");
+        state.save_document_to(&project, state::AfterSave::OpenPending);
+        assert!(project.is_file(), "Save writes one .settei project file");
+        assert!(state.pending_open.is_none());
+        assert_eq!(
+            std::path::Path::new(&state.doc.as_ref().unwrap().image_path),
+            second.as_path(),
+            "the second picture opens after the save"
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     pub fn window_point_for_image_pixel(rt: &Runtime<State>, x: f32, y: f32) -> (f32, f32) {
         let (canvas_x, canvas_y) = rt.find("canvas").unwrap();
         let state = &rt.state;
@@ -134,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn a_brush_stroke_paints_the_active_layer_and_saves() {
+    fn a_brush_stroke_paints_the_active_layer_and_only_manual_save_writes_it() {
         let Some(mut rt) = editor_runtime() else { return };
         rt.state.tool = Tool::Brush;
         let id = rt.state.doc.as_ref().unwrap().layers[0].id;
@@ -148,8 +250,12 @@ mod tests {
         rt.frame(1.0 / 60.0);
         let after = rt.state.doc.as_ref().unwrap().layer_pixel_counts()[id as usize];
         assert!(after > before + 300, "{before} -> {after}");
-        let saved = doc::Doc::open(&rt.state.doc.as_ref().unwrap().dir).unwrap();
-        assert_eq!(saved.layer_pixel_counts()[id as usize], after, "the stroke is on disk");
+        let dir = rt.state.doc.as_ref().unwrap().dir.clone().unwrap();
+        let unsaved = doc::Doc::open(&dir).unwrap();
+        assert_eq!(unsaved.layer_pixel_counts()[id as usize], before, "a stroke is not saved by itself");
+        rt.state.save_document();
+        let saved = doc::Doc::open(&dir).unwrap();
+        assert_eq!(saved.layer_pixel_counts()[id as usize], after, "Save writes the stroke");
         rt.state.undo();
         assert_eq!(
             rt.state.doc.as_ref().unwrap().layer_pixel_counts()[id as usize],
@@ -222,14 +328,19 @@ mod engine_integration_tests {
         state.start_engine();
         wait_until(&mut state, "engine", |state| matches!(state.engine_state, state::EngineState::Ready { .. }));
         state.open_picture_or_project(&picture);
-        wait_until(&mut state, "the picture", |state| state.doc.is_some());
-        assert!(state.doc.as_ref().unwrap().layers.is_empty(), "opening a picture does not split it");
-        assert!(state.split_panel_open, "the split panel offers the optional run");
-        state.run_split();
+        let doc = state.doc.as_ref().expect("the picture opens right away");
+        assert!(doc.layers.is_empty(), "opening a picture does not split it");
+        assert!(doc.dir.is_none(), "opening a picture does not create a project folder");
+        assert!(!folder.join("picture.settei").exists(), "no project is created automatically");
+        let project_dir = folder.join("picture.settei");
+        state.save_document_to(&project_dir, state::AfterSave::Split);
         wait_until(&mut state, "split", |state| state.doc.as_ref().is_some_and(|doc| doc.has_split));
         let doc = state.doc.as_ref().unwrap();
-        assert_eq!(doc.dir, folder.join("picture.settei"));
+        assert_eq!(doc.project_file, Some(project_dir.clone()));
+        assert!(doc.dir.as_ref().is_some_and(|workspace| workspace != &project_dir));
         assert!(doc.layers.len() > 10, "{} layers", doc.layers.len());
+        let reopened = doc::Doc::open(&project_dir).unwrap();
+        assert!(reopened.has_split, "the split is packed into the project file");
         let visible = (0..doc.owner_by_pixel.len()).filter(|&i| doc.is_pixel_visible(i)).count();
         let unowned = doc.unowned_visible_pixel_count();
         assert!(unowned * 10 < visible, "{unowned} of {visible} visible pixels have no layer");
@@ -391,7 +502,9 @@ mod engine_integration_tests {
         assert!(list.contains("\"tail tip\""));
         assert!(info.hole_pixel_count < 50, "{} holes", info.hole_pixel_count);
 
-        let saved = doc::Doc::open(&rt.state.doc.as_ref().unwrap().dir).unwrap();
+        rt.state.save_document();
+        let dir = rt.state.doc.as_ref().unwrap().dir.clone().unwrap();
+        let saved = doc::Doc::open(&dir).unwrap();
         assert!(saved.layers.iter().any(|l| l.name == "tail tip"), "the new layer is saved");
     }
 }

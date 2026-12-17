@@ -1,7 +1,9 @@
 # Controls
 
-Shortcuts work while no text field has focus and the settings sheet and layer naming are not
-open. Command or Control shortcuts other than undo are left to the host system.
+Shortcuts work while no text field has focus and the settings sheet, the Split into layers
+panel, the unsaved-changes prompt and layer naming are not open. The Command or Control
+shortcuts are undo, Save and Save As; other Command or Control shortcuts are left to the
+host system.
 
 ## Tools
 
@@ -35,9 +37,11 @@ The toolbar buttons select the same tools and show the active one.
 | `F` or toolbar Fit | Fit the whole picture in the viewport, centred. |
 | `V` or toolbar view control | Cycle views: All layers, Active layer, Picture. |
 | `Cmd+Z` / toolbar Undo | Undo the last edit. |
-| Toolbar Open… | Open a picture or a `.settei` project folder. |
+| `Cmd+S` / toolbar Save | Save the project. The first save asks where to put the `.settei` file. |
+| `Cmd+Shift+S` / toolbar Save As… | Save to a newly chosen `.settei` file. |
+| Toolbar Open… | Open a picture, a `.settei` project file, or a legacy project folder. |
 | Toolbar Split layers… / Re-split… | Open the optional Split into layers panel: choose the layer model folder, Skip, or Run split. |
-| Toolbar Export PSD | Clean the layers and write the export folder. |
+| Toolbar Export PSD | Save the project, clean the layers and write the export folder. |
 | Toolbar Settings | Open Settings: model folders and the fal.ai key. |
 
 A press counts as a click rather than a pan when the pointer moves less than
@@ -82,13 +86,24 @@ them to a look-alike neighbour. If no layer is active, it prompts to pick one to
 - Welcome shows Open a picture…, three steps of the workflow, and model readiness
   (i-See-through, Segment Anything, Nano Banana key). Open works even before the models are
   ready, since the layer split is optional.
-- Drop a picture or `.settei` folder anywhere on the window to open it.
-- Opening a picture prepares the project without running the layer model, then shows the
-  Split into layers panel. It lists the layer model folder, its file check, a Choose model
-  folder… button, Skip (close and work by hand), and Run split (disabled until the model
-  files are found). Running a split replaces layers made by hand in that project.
+- Drop a picture or `.settei` project anywhere on the window to open it.
+- Opening a picture shows it right away in memory without creating a project or folder and
+  without running the layer model. Drawing and selecting work before the first save. The
+  toolbar Split layers… button opens the optional panel, which lists the layer model
+  folder, its file check, a Choose model folder… button, Skip (close and work by hand), and
+  Run split (disabled until the model files are found). Running a split replaces layers
+  made by hand in that project.
+- Editing never saves by itself. Save, Save As, Run split, Export PSD and Paint hidden parts
+  save when you press them; a document without a project file first opens a native save
+  dialog, defaulted to the picture name plus `.settei`, so you choose where the project
+  file lives, like Photoshop's first save. The project is one `.settei` zip file carrying
+  the picture, layers and split output; Save As writes a new one and carries the split
+  output with it. Export writes `layers.psd` into a `.export` folder next to a `.settei`
+  project file, or into `export/` inside a legacy project folder.
+- Opening another picture or project while the current document has unsaved work opens a
+  Save changes? prompt with Save, Don't Save and Cancel. Cancel keeps the current document.
 - Settings has a Choose folder… button for each model kind, with the folder in use and
   whether its files were found (or why not). Choosing a folder saves it and restarts the
-  engine worker; the buttons are off while a prepare, split, export or fill runs.
+  engine worker; the buttons are off while a split, export or fill runs.
 - Settings has a secure fal.ai key field, Close and Save key. Saving an empty field removes the
   stored key.

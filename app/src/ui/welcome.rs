@@ -20,7 +20,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         .child(text("Settei").font(TextStyle::new(26.0, 650.0)).color(t.text))
         .child(text("One illustration in, editable layers out.").font(type_::BODY).color(t.text_secondary))
         .child(steps)
-        .child(row().gap(10.0).items_center().child(open).child(label("or drop a picture or a .settei folder here", t)))
+        .child(row().gap(10.0).items_center().child(open).child(label("or drop a picture or a .settei project here", t)))
         .child(recent_projects(s, t))
         .child(models(s, t));
     col().w_full().grow(1.0).center().child(card)

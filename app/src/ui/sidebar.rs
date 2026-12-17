@@ -1,10 +1,10 @@
 use rune::tok::{Theme, radius, type_};
 use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text, text_input};
 
-use super::{button, divider, format_count, heading, label, primary_button};
+use super::{button, divider, format_count, heading, label, primary_button, save_then};
 use crate::doc::LayerStackDirection;
 use crate::ui::icons;
-use crate::state::{LayerNaming, State};
+use crate::state::{AfterSave, LayerNaming, State};
 
 pub fn view(s: &State, t: &Theme) -> El {
     let Some(doc) = &s.doc else { return el() };
@@ -91,7 +91,7 @@ fn compact_icon_button(key: &str, label: &str, glyph: &'static rune::Icon, colou
 fn export_section(s: &State, t: &Theme) -> El {
     let Some(summary) = &s.export_summary else {
         return col().gap(6.0).child(heading("EXPORT", t))
-            .child(label("Export cleans the layers and writes a PSD into the project folder.", t).wrap());
+            .child(label("Export cleans the layers and writes a PSD into an export folder next to the project.", t).wrap());
     };
     let folder = summary.folder.clone();
     let mut content = col().gap(8.0).child(heading("EXPORT", t))
@@ -148,7 +148,7 @@ fn export_section(s: &State, t: &Theme) -> El {
         selected_layer_count > 0 && !s.is_busy(),
     );
     let fill_button = if selected_layer_count > 0 && !s.is_busy() {
-        fill_button.on_press(|s: &mut State| s.fill_hidden_parts())
+        fill_button.on_press(|s: &mut State, tx: &mut Tx| save_then(s, tx, AfterSave::FillHiddenParts))
     } else {
         fill_button
     };

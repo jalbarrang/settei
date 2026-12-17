@@ -30,8 +30,12 @@ intent is expressed through names, types and structure. This folder is the docum
 ## Document model
 
 A `Doc` holds the picture as straight-alpha RGBA (`source_rgba`), one layer id per pixel
-(`owner_by_pixel`), and the layers ordered back to front. Each layer stores an id, a name
-and a `#rrggbb` colour used to tint it in the editor.
+(`owner_by_pixel`), the layers ordered back to front, an optional working folder (`dir`),
+and an optional `.settei` archive path (`project_file`). A document opened from a picture
+has neither until its first manual save. Archive projects keep their editable files in a
+temporary working folder while `project_file` points at the single `.settei` file; legacy
+folder projects have `dir` pointing at the folder and no `project_file`. Each layer stores
+an id, a name and a `#rrggbb` colour used to tint it in the editor.
 
 - `owner_by_pixel` contains a layer id for owned pixels and `NO_LAYER` (`-1`, serialized as
   `0` in `owner.png`) for unowned pixels.
@@ -47,7 +51,15 @@ and a `#rrggbb` colour used to tint it in the editor.
 - `record_undo_snapshot()` is called before every edit. The document keeps up to
   `UNDO_HISTORY_LIMIT` (40) snapshots, each copying the owner map and layer list. `undo()`
   restores the latest snapshot.
-- `has_unsaved_changes` marks edits since the last successful `save()`.
+- `has_unsaved_changes` marks edits since the last successful save. `needs_save()` is true
+  while there are unsaved edits or no working folder yet.
+- `open_picture(path)` loads a picture into a document with no working folder, no layers
+  and an all-`NO_LAYER` owner map. `engine_image_path()` returns `source.png` inside an
+  existing working folder, or the original picture path for an unsaved document.
+  `suggested_project_name()` and `suggested_project_folder()` give the Save dialog its
+  default name and location, preferring the archive file when there is one.
+- `is_project(path)` accepts `.settei` archive files and legacy project folders containing
+  `settei.json`.
 
 ### Brush
 
@@ -78,10 +90,19 @@ selected visible pixels to the active layer.
 
 ### Project persistence
 
-`Doc::open` reads `settei.json`, `source.png` and `owner.png`, validating that all three agree
-on image size. `Doc::save` writes `owner.png` and `settei.json` to temporary files beside the
-originals and renames them into place, so a crash never leaves a half-written file. See
-[Project format](project-format.md) for the file schema.
+`Doc::open(path)` reads a legacy project folder directly, or unpacks a `.settei` zip archive
+(`settei.json`, `source.png`, `owner.png` and `split/`) into a fresh working folder under
+`settei-workspaces/<stem>-<hash>` in the OS temp folder before reading it. Extraction
+rejects unsafe paths and ignores entries other than those project files. `Doc::save` writes
+`owner.png`, `settei.json` and (when missing) `source.png` through temporary files in the
+working folder; for an archive project it then writes a temporary `.<name>.tmp` zip and
+renames it over `project_file`, so a crash never leaves a half-written file. `Doc::save` on
+a legacy folder writes the same files inside the folder and keeps it a folder.
+`Doc::save_archive_to` writes a fresh working folder for the destination, copies an existing
+`split/` folder when coming from a picture or legacy folder, packs the archive and records
+`project_file`; Save As from an archive reuses its working folder. Archives never contain
+derived `export/` or `filled/` folders. See [Project format](project-format.md) for the file
+schema and the manual save flow.
 
 ## Rendering and view
 
@@ -119,28 +140,44 @@ Rune's default layout spring, which children such as the picture and rings inher
 display image, tool/view settings, viewport transform, selection and stroke state, layer
 naming fields, settings sheet fields, and export/fill results.
 
-- `State::open_picture_or_project` opens an existing `.settei` folder, opens the
-  `<name>.settei/` sibling of a picture if it exists, or asks the engine to prepare that
-  folder from the picture without running a model. The Split into layers panel opens so the
-  user can choose the model folder and run the optional split.
-- `State::run_split` sends the split request for the open project's `source.png`, so a moved
-  or renamed original picture never breaks Re-split. When the split finishes, `load_project`
-  reloads the project from disk without saving the stale in-memory document first, and leaves
-  the current document in place if reading the new files fails. Opening a project clears the
+- `State::open_picture_or_project` opens a `.settei` archive file or legacy project folder,
+  opens the `<name>.settei` sibling of a picture if it exists, or opens the picture itself
+  with `Doc::open_picture` without creating a project. Opening a picture or project while
+  the current document needs saving stores the path in `pending_open` instead, so the UI can
+  ask Save, Don't Save or Cancel. After Save, `save_document_to` writes the archive file,
+  performs the pending action (`AfterSave`) and then opens the pending path. Recent projects
+  remember the user-visible archive or folder path, not the working folder.
+- `State::save_document` writes the open project to its archive or legacy folder;
+  `needs_save_path()` is true for a document that has no project yet, so the UI shows the
+  native save dialog first. `State::run_after_save` either runs a deferred action (split,
+  export, fill, open pending) directly or asks for a project file through that dialog. Edits
+  never save themselves: brush strokes, selections, layer changes and undo only mark the
+  document dirty.
+- `State::run_split` sends the split request for the open working folder's `source.png`, so a
+  moved or renamed original picture never breaks Re-split. When the split finishes,
+  `finish_split` reloads the working project, restores the original `image_path`, and for an
+  archive project repacks the `.settei` file with the new `split/` output. It leaves the
+  current document in place if reading the new files fails. Opening a project clears the
   split panel; `State::split_model_ready` reports whether the layer model folder has its files.
-- `State::open_project` saves the project being left, loads the new one, resets selection,
-  export and fill state, starts drawing it, and asks the engine to open it.
+- `finish_job` publishes derived results for archive projects: when Export or Paint hidden
+  parts finishes, `publish_result_folder` copies the working folder's `export/` or `filled/`
+  next to the `.settei` file as `<project name>.export/` or `<project name>.filled/`, and the
+  sidebar reveals that published folder. Legacy folder projects keep those folders inside
+  their folder.
+- `State::open_project` loads the new project, resets selection, export and fill state,
+  starts drawing it, and asks the engine to open its picture.
 - `State::redraw_region` recomputes the look and updates the changed rectangle of the
   display image; `redraw_all` redraws the full picture.
-- `State::is_busy` is true while a picture prepare, split, export or hidden-part fill is
-  pending, which drives disabled buttons.
+- `State::is_busy` is true while a split, export or hidden-part fill is pending, which
+  drives disabled buttons.
 - Zoom, fit and brush-size controls share constants and methods so the toolbar and keyboard
   produce the same result. Brush radius steps by a factor of 1.25 between 1.0 and 120.0.
 - `process_engine_replies` drains the engine channel and returns whether anything changed.
   Replies are matched to `PendingJob` entries by request id, and `finish_job` matches each
   job with its typed `EngineResult`.
-- `open_picture_or_project` sets a working message while preparing. Opening a project clears
-  stale export and fill results and resets SAM readiness until the engine replies.
+Opening a picture or project clears stale export and fill results and resets SAM readiness
+until the engine replies. The engine is asked to open the picture directly for an unsaved
+document, so click-to-select works before the first save.
 
 ## UI structure
 
@@ -156,7 +193,10 @@ callbacks. Shared builders in `ui/mod.rs` supply consistent controls:
 
 The status bar always prioritises `error_message`, then `working_message`, then
 `notice_message`, and finally a tool hint. It can also show a dismiss button and the layer
-under the pointer. The settings sheet is an overlay with a modal scrim; the welcome screen
+under the pointer. The settings sheet and the unsaved-changes prompt are overlays with a
+modal scrim; the prompt appears while `pending_open` is set and offers Save, Don't Save or
+Cancel. A Save dialog is opened with `Tx::save_file`, defaulting to the document's suggested
+project file name and folder, and adds `.settei` to a chosen name without it. The welcome screen
 shows engine startup state, model/key readiness, and the last eight opened projects
 (remembered in `settings.json` next to the model folders).
 

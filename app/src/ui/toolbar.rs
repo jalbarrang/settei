@@ -1,10 +1,11 @@
 use rune::tok::{Theme, type_};
 use rune::{El, Tx, el, row, text};
 
-use super::{button, icon_button, primary_button, segment_button, segmented_control};
+use super::{button, icon_button, primary_button, save_command, save_then, segment_button, segmented_control};
+use crate::doc::Doc;
 use crate::ui::icons;
 use crate::render::View;
-use crate::state::{State, Tool};
+use crate::state::{AfterSave, State, Tool};
 
 pub fn view(s: &State, t: &Theme) -> El {
     let tools = segmented_control("tools", vec![
@@ -30,14 +31,20 @@ pub fn view(s: &State, t: &Theme) -> El {
     let undo = if can_undo { undo.on_press(|s: &mut State| s.undo()) } else { undo };
     let can_export = !s.is_busy() && s.doc.as_ref().is_some_and(|doc| !doc.layers.is_empty());
     let export = primary_button("export", "Export PSD", t, can_export);
-    let export = if can_export { export.on_press(|s: &mut State| s.export_project()) } else { export };
+    let export = if can_export { export.on_press(|s: &mut State, tx: &mut Tx| save_then(s, tx, AfterSave::Export)) } else { export };
+    let has_doc = s.doc.is_some();
+    let save_label = if s.doc.as_ref().is_some_and(Doc::needs_save) { "Save •" } else { "Save" };
+    let save = button("save", save_label, t, has_doc);
+    let save = if has_doc { save.on_press(|s: &mut State, tx: &mut Tx| save_command(s, tx, false)) } else { save };
+    let save_as = button("save-as", "Save As…", t, has_doc);
+    let save_as = if has_doc { save_as.on_press(|s: &mut State, tx: &mut Tx| save_command(s, tx, true)) } else { save_as };
     let open = button("open-other", "Open…", t, !s.is_busy());
     let open = if s.is_busy() { open } else { open.on_press(|_: &mut State, tx: &mut Tx| super::open_file_dialog(tx)) };
     let split_label = if s.doc.as_ref().is_some_and(|doc| doc.has_split) { "Re-split…" } else { "Split layers…" };
     let split = button("split-layers", split_label, t, !s.is_busy());
     let split = if s.is_busy() { split } else { split.on_press(|s: &mut State| s.split_panel_open = true) };
-    row().key("toolbar").w_full().h(44.0).px(12.0)
-        .gap(12.0).items_center().fill(t.card)
+    row().key("toolbar").w_full().h(44.0).px(10.0)
+        .gap(8.0).items_center().fill(t.card)
         .child(open)
         .child(split)
         .child(separator(t))
@@ -48,6 +55,8 @@ pub fn view(s: &State, t: &Theme) -> El {
         .child(zoom)
         .child(undo)
         .child(el().grow(1.0))
+        .child(save)
+        .child(save_as)
         .child(button("settings", "Settings", t, true).on_press(|s: &mut State| s.settings_open = true))
         .child(export)
 }

@@ -1,19 +1,26 @@
 # Project format
 
-A Settei project is a folder next to the source picture: opening `teio.png` creates
-`teio.settei/` beside it the first time, with the picture and no layers yet. Opening the
-picture again, or opening the folder directly, reopens the existing project. Edits save as
-you go. Running the optional layer split rewrites the project with the model layers.
+A Settei project is one `.settei` file: a zip archive such as `teio.settei` holding the
+picture, its layers and optional split output. Opening `teio.png` shows the picture without
+creating a project. The first manual save asks where to put the project file, like
+Photoshop's Save As, and writes `teio.settei` with the picture and no layers yet. If a
+`teio.settei` file or legacy `teio.settei/` folder already sits beside the picture, opening
+the picture or the project directly opens it. Edits stay in memory until you save. Running
+the optional layer split rewrites the project with the model layers.
 
 ```
-teio.settei/
+teio.settei (zip archive)
 ├── settei.json     layers (id, name, colour, locked), back to front
-├── source.png    the picture at the model's size (straight-alpha RGBA)
-├── owner.png     which layer owns each pixel (layer id + 1, 0 = nobody)
-├── split/        raw i-See-through output (only after Run split)
-├── export/       layers.psd, layers.zip, layers.json, report/
-└── filled/       export/ with hidden parts painted (optional)
+├── source.png      the picture at the model's size (straight-alpha RGBA)
+├── owner.png       which layer owns each pixel (layer id + 1, 0 = nobody)
+└── split/          raw i-See-through output (only after Run split)
 ```
+
+Legacy project folders with the same `settei.json`, `source.png`, `owner.png` and `split/`
+files still open and save in place. Derived output is not stored in the archive: for a
+`.settei` file, export writes `teio.export/` next to the project and hidden-part painting
+writes `teio.filled/` next to it. Folder projects keep writing `export/` and `filled/`
+inside their folder.
 
 ## Files
 
@@ -51,24 +58,46 @@ teio.settei/
   `layers/<tag>.png`. Projects made by the old Python engine keep the same `layers.json`
   next to a `layers.zip`; `settei-core` reads both.
 
-- **`export/`** contains cleaned `layers.psd`, `layers.zip`, `layers.json`, and `report/`
+- **`export/`** (in the working copy; published as `<project name>.export/` beside a
+  `.settei` file, or inside a legacy folder project) contains cleaned `layers.psd`,
+  `layers.zip`, `layers.json`, and `report/`
   (`index.html` with one tile per layer, `tiles/` and `report.json`). The sidebar shows layer
   count, hole pixels and off-colour pixels from the export result and can reveal the PSD or
   open the report page.
 
-- **`filled/`** is an export folder with hidden parts painted by Nano Banana, when that
-  optional step runs. `filled/nb/` keeps each request (`<tag>-in.png`), answer
+- **`filled/`** (published as `<project name>.filled/` beside a `.settei` file, or inside a
+  legacy folder project) is an export folder with hidden parts painted by Nano Banana, when
+  that optional step runs. `filled/nb/` keeps each request (`<tag>-in.png`), answer
   (`<tag>-out.png`), lined-up answer (`<tag>-aligned.png`) and the paid answer cache.
 
 ## Loading and saving
 
-`Doc::open` reads `settei.json`, `source.png` and `owner.png` and rejects a project whose
-files disagree on dimensions. `Doc::save` writes both files through temporary files
-(`.owner.png.tmp` and `.settei.json.tmp`) and renames them into place, so a crash never
-leaves a half-written file.
+`Doc::open_picture` loads a picture with no project file and no layers. `Doc::open` opens an
+existing `.settei` archive or a legacy project folder, reads `settei.json`, `source.png`
+and `owner.png`, and rejects a project whose files disagree on dimensions. For an archive,
+the app unpacks `settei.json`, `source.png`, `owner.png` and `split/` into a temporary
+working folder under `settei-workspaces/<stem>-<hash>` in the OS temp folder so the editor
+and engine keep working on plain files; opening an archive unpacks into a fresh working
+folder and ignores any other paths in the zip. `Doc::save` writes `owner.png` and
+`settei.json` (and `source.png` when the working copy has none) through temporary files
+(`.source.png.tmp`, `.owner.png.tmp` and `.settei.json.tmp`), then repacks the working copy
+into a temporary `.<name>.tmp` zip and renames it over the project file, so a crash never
+leaves a half-written file. Saving a legacy folder writes only those files inside it, so
+folders stay folders. `Doc::save_archive_to` (first save and Save As) writes a fresh working
+folder for the destination archive, copies an existing `split/` folder with the project, and
+repacks the archive; Save As from an open archive reuses its working folder and leaves any
+other folder untouched.
 
-The app records unsaved edits with `has_unsaved_changes`. It saves on brush release, after
-selection assignment, layer edits, undo, export, and before opening another project.
+The app records edits with `has_unsaved_changes` and never saves by itself. Save
+(`Cmd+S`), Save As (`Cmd+Shift+S`), the toolbar Save buttons, Export and Paint hidden parts
+write the project when asked. A document with no project asks for a file with a native save
+dialog on its first save, defaulting to `<picture name>.settei` in the picture's folder, and
+appends `.settei` when the chosen name has no extension. Opening another picture or project
+while the current document has unsaved work asks whether to Save, Don't Save or Cancel
+first. Running the split on an archive project repacks the archive with the new `split/`
+output when it finishes; Export and Paint hidden parts repack the project first (needed for
+the owner map) and copy their `export/` or `filled/` folder beside the archive as
+`<project name>.export/` or `<project name>.filled/`.
 
 ## Ownership and export
 

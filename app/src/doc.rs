@@ -1,8 +1,11 @@
 use std::fs::File;
+use std::hash::{Hash, Hasher};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 pub const VISIBLE_ALPHA_THRESHOLD: u8 = 128;
 const UNDO_HISTORY_LIMIT: usize = 40;
@@ -99,7 +102,8 @@ pub enum LayerStackDirection {
 }
 
 pub struct Doc {
-    pub dir: PathBuf,
+    pub dir: Option<PathBuf>,
+    pub project_file: Option<PathBuf>,
     pub image_path: String,
     pub width: u32,
     pub height: u32,
@@ -113,7 +117,19 @@ pub struct Doc {
 }
 
 impl Doc {
-    pub fn open(dir: &Path) -> io::Result<Doc> {
+    pub fn open(path: &Path) -> io::Result<Doc> {
+        if path.is_dir() { Self::open_folder(path) } else { Self::open_archive(path) }
+    }
+
+    pub fn is_project(path: &Path) -> bool {
+        if path.is_dir() {
+            path.join("settei.json").exists()
+        } else {
+            path.is_file() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("settei"))
+        }
+    }
+
+    fn open_folder(dir: &Path) -> io::Result<Doc> {
         let meta: ProjectMeta = serde_json::from_slice(&std::fs::read(dir.join("settei.json"))?).map_err(io::Error::other)?;
         let (width, height, source_rgba) = read_png_as(&dir.join("source.png"), png::ColorType::Rgba)?;
         let (owner_width, owner_height, owner_bytes) = read_png_as(&dir.join("owner.png"), png::ColorType::Grayscale)?;
@@ -122,7 +138,8 @@ impl Doc {
         }
         let owner_by_pixel = owner_bytes.iter().map(|&value| i16::from(value) - 1).collect();
         Ok(Doc {
-            dir: dir.to_owned(),
+            dir: Some(dir.to_owned()),
+            project_file: None,
             image_path: meta.image_path,
             width,
             height,
@@ -136,7 +153,122 @@ impl Doc {
         })
     }
 
+    fn open_archive(archive_path: &Path) -> io::Result<Doc> {
+        let workspace = fresh_archive_workspace(archive_path)?;
+        extract_project_archive(archive_path, &workspace)?;
+        let mut doc = Self::open_folder(&workspace)?;
+        doc.project_file = Some(archive_path.to_path_buf());
+        Ok(doc)
+    }
+
+    pub fn open_picture(path: &Path) -> Result<Doc, String> {
+        let picture = settei_core::picture::load_picture(path).map_err(|error| error.to_string())?;
+        let width = u32::try_from(picture.width).map_err(|error| error.to_string())?;
+        let height = u32::try_from(picture.height).map_err(|error| error.to_string())?;
+        let pixel_count = picture.pixel_count();
+        Ok(Doc {
+            dir: None,
+            project_file: None,
+            image_path: path.to_string_lossy().into_owned(),
+            width,
+            height,
+            source_rgba: picture.pixels,
+            owner_by_pixel: vec![NO_LAYER; pixel_count],
+            layers: Vec::new(),
+            has_split: false,
+            next_layer_id: 0,
+            undo_history: Vec::new(),
+            has_unsaved_changes: true,
+        })
+    }
+
+    pub fn needs_save(&self) -> bool {
+        self.dir.is_none() || self.has_unsaved_changes
+    }
+
+    pub fn engine_image_path(&self) -> PathBuf {
+        match &self.dir {
+            Some(dir) => dir.join("source.png"),
+            None => PathBuf::from(&self.image_path),
+        }
+    }
+
+    pub fn suggested_project_name(&self) -> String {
+        if let Some(file) = &self.project_file
+            && let Some(name) = file.file_name()
+        {
+            return name.to_string_lossy().into_owned();
+        }
+        if let Some(dir) = &self.dir
+            && let Some(name) = dir.file_name()
+        {
+            return name.to_string_lossy().into_owned();
+        }
+        let stem = Path::new(&self.image_path)
+            .file_stem()
+            .map_or_else(|| "project".into(), |stem| stem.to_string_lossy().into_owned());
+        format!("{stem}.settei")
+    }
+
+    pub fn suggested_project_folder(&self) -> Option<PathBuf> {
+        if let Some(file) = &self.project_file {
+            return file.parent().map(Path::to_path_buf);
+        }
+        if let Some(dir) = &self.dir {
+            return dir.parent().map(Path::to_path_buf);
+        }
+        Path::new(&self.image_path)
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    }
+
     pub fn save(&mut self) -> io::Result<()> {
+        if let Some(archive_path) = self.project_file.clone() {
+            let workspace = self.dir.clone().ok_or_else(|| io::Error::other("the project has no working folder"))?;
+            self.write_project_files(&workspace)?;
+            write_project_archive(&workspace, &archive_path)?;
+            self.has_split = workspace.join("split").join("layers.json").exists();
+            self.has_unsaved_changes = false;
+            return Ok(());
+        }
+        let dir = self.dir.clone().ok_or_else(|| io::Error::other("choose a location for the project first"))?;
+        self.write_project_files(&dir)?;
+        self.has_split = dir.join("split").join("layers.json").exists();
+        self.has_unsaved_changes = false;
+        Ok(())
+    }
+
+    pub fn save_archive_to(&mut self, archive_path: &Path) -> io::Result<()> {
+        let workspace = match (self.project_file.is_some(), self.dir.clone()) {
+            (true, Some(existing)) => existing,
+            _ => {
+                let workspace = fresh_archive_workspace(archive_path)?;
+                if let Some(previous_dir) = self.dir.clone() {
+                    let previous_split = previous_dir.join("split");
+                    if previous_split.join("layers.json").exists() {
+                        copy_dir_contents(&previous_split, &workspace.join("split"))?;
+                    }
+                }
+                workspace
+            }
+        };
+        self.write_project_files(&workspace)?;
+        write_project_archive(&workspace, archive_path)?;
+        self.has_split = workspace.join("split").join("layers.json").exists();
+        self.dir = Some(workspace);
+        self.project_file = Some(archive_path.to_path_buf());
+        self.has_unsaved_changes = false;
+        Ok(())
+    }
+
+    fn write_project_files(&mut self, dir: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        if !dir.join("source.png").exists() {
+            replace_file_atomically(&dir.join("source.png"), &dir.join(".source.png.tmp"), |temporary| {
+                write_png(temporary, self.width, self.height, png::ColorType::Rgba, &self.source_rgba)
+            })?;
+        }
         let meta = ProjectMeta {
             version: 1,
             image_path: self.image_path.clone(),
@@ -147,13 +279,12 @@ impl Doc {
         };
         let json = serde_json::to_vec_pretty(&meta).map_err(io::Error::other)?;
         let owner_bytes: Vec<u8> = self.owner_by_pixel.iter().map(|&owner| (owner + 1) as u8).collect();
-        replace_file_atomically(&self.dir.join("owner.png"), &self.dir.join(".owner.png.tmp"), |temporary| {
+        replace_file_atomically(&dir.join("owner.png"), &dir.join(".owner.png.tmp"), |temporary| {
             write_png(temporary, self.width, self.height, png::ColorType::Grayscale, &owner_bytes)
         })?;
-        replace_file_atomically(&self.dir.join("settei.json"), &self.dir.join(".settei.json.tmp"), |temporary| {
+        replace_file_atomically(&dir.join("settei.json"), &dir.join(".settei.json.tmp"), |temporary| {
             std::fs::write(temporary, json)
         })?;
-        self.has_unsaved_changes = false;
         Ok(())
     }
 
@@ -337,6 +468,144 @@ impl Doc {
     }
 }
 
+fn archive_workspace_path(archive_path: &Path) -> PathBuf {
+    let identity = std::fs::canonicalize(archive_path).unwrap_or_else(|_| archive_path.to_path_buf());
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    identity.to_string_lossy().hash(&mut hasher);
+    let raw_stem = archive_path.file_stem().map_or_else(|| "project".into(), |stem| stem.to_string_lossy().into_owned());
+    let stem: String = raw_stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    std::env::temp_dir().join("settei-workspaces").join(format!("{stem}-{:016x}", hasher.finish()))
+}
+
+fn fresh_archive_workspace(archive_path: &Path) -> io::Result<PathBuf> {
+    let workspace = archive_workspace_path(archive_path);
+    if workspace.exists() {
+        std::fs::remove_dir_all(&workspace)?;
+    }
+    std::fs::create_dir_all(&workspace)?;
+    Ok(workspace)
+}
+
+fn write_project_archive(workspace: &Path, archive_path: &Path) -> io::Result<()> {
+    if let Some(parent) = archive_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file_name = archive_path.file_name().ok_or_else(|| io::Error::other("project path has no file name"))?;
+    let mut temporary_name = std::ffi::OsString::from(".");
+    temporary_name.push(file_name);
+    temporary_name.push(".tmp");
+    let temporary = archive_path.with_file_name(temporary_name);
+    let write_result = (|| -> io::Result<()> {
+        let mut zip = ZipWriter::new(File::create(&temporary)?);
+        for name in ["settei.json", "source.png", "owner.png"] {
+            write_zip_entry(&mut zip, name, &workspace.join(name))?;
+        }
+        let mut split_entries = Vec::new();
+        collect_archive_files(workspace, &workspace.join("split"), &mut split_entries)?;
+        split_entries.sort();
+        for (name, path) in split_entries {
+            write_zip_entry(&mut zip, &name, &path)?;
+        }
+        zip.finish().map_err(io::Error::other)?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&temporary, archive_path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_zip_entry(zip: &mut ZipWriter<File>, name: &str, path: &Path) -> io::Result<()> {
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    zip.start_file(name, options).map_err(io::Error::other)?;
+    let mut source = File::open(path)?;
+    io::copy(&mut source, zip)?;
+    Ok(())
+}
+
+fn collect_archive_files(workspace: &Path, folder: &Path, entries: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+    if !folder.is_dir() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            collect_archive_files(workspace, &path, entries)?;
+        } else if file_type.is_file() {
+            let relative = path.strip_prefix(workspace).map_err(io::Error::other)?;
+            let mut name = String::new();
+            for component in relative.components() {
+                let std::path::Component::Normal(part) = component else { continue };
+                if !name.is_empty() {
+                    name.push('/');
+                }
+                name.push_str(&part.to_string_lossy());
+            }
+            entries.push((name, path));
+        }
+    }
+    Ok(())
+}
+
+fn extract_project_archive(archive_path: &Path, workspace: &Path) -> io::Result<()> {
+    let mut archive = ZipArchive::new(File::open(archive_path)?).map_err(io::Error::other)?;
+    let mut got_meta = false;
+    let mut got_source = false;
+    let mut got_owner = false;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(io::Error::other)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().map_err(io::Error::other)?.to_string();
+        let safe = !name.contains('\\')
+            && Path::new(&name)
+                .components()
+                .all(|component| matches!(component, std::path::Component::Normal(_)));
+        if !safe {
+            return Err(io::Error::other(format!("project archive has an unsafe path: {name}")));
+        }
+        match name.as_str() {
+            "settei.json" => got_meta = true,
+            "source.png" => got_source = true,
+            "owner.png" => got_owner = true,
+            _ if name.starts_with("split/") => {}
+            _ => continue,
+        }
+        let destination = workspace.join(&name);
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut output = File::create(&destination)?;
+        io::copy(&mut entry, &mut output)?;
+    }
+    if !(got_meta && got_source && got_owner) {
+        return Err(io::Error::other("not a Settei project: settei.json, source.png and owner.png are required"));
+    }
+    Ok(())
+}
+
+fn copy_dir_contents(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_contents(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 fn replace_file_atomically(
     final_path: &Path,
     temporary_path: &Path,
@@ -405,7 +674,8 @@ mod tests {
         let owner_by_pixel = (0..16).map(|index| if index % 4 < 2 { 0 } else { NO_LAYER }).collect();
         let layers = vec![Layer { id: 0, name: "body".into(), colour_hex: "#ff0000".into(), locked: false }];
         Doc {
-            dir: PathBuf::new(),
+            dir: None,
+            project_file: None,
             image_path: String::new(),
             width: 4,
             height: 4,
@@ -453,6 +723,119 @@ mod tests {
         assert!(doc.undo() && doc.undo());
         assert_eq!(doc.layer_pixel_counts()[0], 8);
         assert_eq!(doc.layers.iter().map(|layer| layer.name.as_str()).collect::<Vec<_>>(), ["body", "cape"]);
+    }
+
+    fn temporary_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!(
+            "settei-doc-test-{}-{:?}-{name}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn write_test_picture(path: &Path) {
+        let pixels: Vec<u8> = (0..24).flat_map(|_| [200, 100, 50, 255]).collect();
+        write_png(path, 4, 6, png::ColorType::Rgba, &pixels).unwrap();
+    }
+
+    fn archive_entry_names(path: &Path) -> Vec<String> {
+        let mut archive = ZipArchive::new(File::open(path).unwrap()).unwrap();
+        (0..archive.len())
+            .map(|index| archive.by_index(index).unwrap().name().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn opening_a_picture_stays_unsaved_until_save_archive_to_creates_one_project_file() {
+        let folder = temporary_folder("open-picture");
+        let picture = folder.join("art.png");
+        write_test_picture(&picture);
+        let mut doc = Doc::open_picture(&picture).unwrap();
+        assert!(doc.dir.is_none());
+        assert!(doc.needs_save());
+        assert!(doc.layers.is_empty());
+        assert!(!folder.join("art.settei").exists(), "opening a picture does not create a project");
+        let project = folder.join("chosen-name.settei");
+        doc.save_archive_to(&project).unwrap();
+        assert!(project.is_file(), "the project is one .settei file");
+        assert_eq!(doc.project_file.as_deref(), Some(project.as_path()));
+        assert!(doc.dir.as_deref().is_some_and(|workspace| workspace != project.as_path()));
+        assert!(!doc.needs_save());
+        let names = archive_entry_names(&project);
+        for file in ["settei.json", "source.png", "owner.png"] {
+            assert!(names.contains(&file.to_string()), "{file} is in the archive");
+        }
+        let workspace = doc.dir.clone().unwrap();
+        std::fs::create_dir_all(workspace.join("split")).unwrap();
+        std::fs::write(workspace.join("split").join("layers.json"), b"{}").unwrap();
+        std::fs::create_dir_all(workspace.join("export")).unwrap();
+        std::fs::write(workspace.join("export").join("layers.psd"), b"psd").unwrap();
+        std::fs::create_dir_all(workspace.join("filled")).unwrap();
+        std::fs::write(workspace.join("filled").join("layers.psd"), b"psd").unwrap();
+        doc.save().unwrap();
+        let names = archive_entry_names(&project);
+        assert!(names.contains(&"split/layers.json".to_string()), "split output is in the archive");
+        assert!(!names.iter().any(|name| name.starts_with("export/") || name.starts_with("filled/")), "derived output stays out of the archive");
+        let reopened = Doc::open(&project).unwrap();
+        assert_eq!(reopened.layer_pixel_counts(), doc.layer_pixel_counts());
+        assert_eq!(reopened.image_path, doc.image_path);
+        assert!(reopened.has_split);
+        assert_eq!(reopened.project_file.as_deref(), Some(project.as_path()));
+        assert!(!reopened.dir.as_ref().unwrap().join("export").exists());
+        assert!(!reopened.dir.as_ref().unwrap().join("filled").exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn save_as_carries_the_split_folder_to_the_new_project_file() {
+        let folder = temporary_folder("save-as");
+        let picture = folder.join("art.png");
+        write_test_picture(&picture);
+        let first = folder.join("first.settei");
+        let mut doc = Doc::open_picture(&picture).unwrap();
+        doc.save_archive_to(&first).unwrap();
+        let workspace = doc.dir.clone().unwrap();
+        std::fs::create_dir_all(workspace.join("split")).unwrap();
+        std::fs::write(workspace.join("split").join("layers.json"), b"{}").unwrap();
+        doc.save().unwrap();
+        let mut doc = Doc::open(&first).unwrap();
+        assert!(doc.has_split);
+        let second = folder.join("second.settei");
+        doc.save_archive_to(&second).unwrap();
+        assert!(second.is_file());
+        let reopened = Doc::open(&second).unwrap();
+        assert!(reopened.has_split);
+        assert!(reopened.dir.unwrap().join("split").join("layers.json").exists(), "the split output moves with the project");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn legacy_project_folders_still_open_and_save_in_place() {
+        let folder = temporary_folder("legacy-folder");
+        let project = folder.join("old.settei");
+        std::fs::create_dir_all(&project).unwrap();
+        write_test_picture(&project.join("source.png"));
+        write_png(&project.join("owner.png"), 4, 6, png::ColorType::Grayscale, &[0; 24]).unwrap();
+        let meta = ProjectMeta {
+            version: 1,
+            image_path: "art.png".into(),
+            width: 4,
+            height: 6,
+            next_layer_id: 0,
+            layers: Vec::new(),
+        };
+        std::fs::write(project.join("settei.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+        let mut doc = Doc::open(&project).unwrap();
+        assert!(doc.project_file.is_none());
+        assert_eq!(doc.dir.as_deref(), Some(project.as_path()));
+        doc.add_empty_layer("body", None);
+        doc.save().unwrap();
+        assert!(project.is_dir(), "saving a legacy folder keeps it a folder");
+        assert!(std::fs::read_to_string(project.join("settei.json")).unwrap().contains("body"));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
