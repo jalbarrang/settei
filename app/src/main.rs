@@ -32,7 +32,14 @@ fn main() {
 }
 
 fn handle_keyboard_shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.doc.is_none() || s.settings_open || s.split_panel_open || s.pending_open.is_some() || s.layer_naming.is_some() || tx.text_focused() {
+    if s.doc.is_none()
+        || s.settings_open
+        || s.split_panel_open
+        || s.download_confirmation.is_some()
+        || s.pending_open.is_some()
+        || s.layer_naming.is_some()
+        || tx.text_focused()
+    {
         return false;
     }
     if event.is_command('z') {
@@ -337,6 +344,69 @@ mod tests {
         rt.state.undo();
         assert_eq!(rt.state.doc.as_ref().unwrap().layer(id).unwrap().opacity, 100, "one undo restores opacity drag");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn missing_models_offer_in_app_download_with_licence_confirmation() {
+        let mut state = State::default();
+        state.engine_state = state::EngineState::Ready {
+            split_model: Err("missing i-See-through".into()),
+            segment_anything: Err("missing Segment Anything".into()),
+            fal_key_ready: false,
+        };
+        let mut rt = Runtime::new(state, ui::view, (1280.0, 820.0), Env { system_dark: true, scale: 2.0 });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        let button_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("welcome-download-models"))
+            .expect("Welcome shows Download models button when models are missing")
+            .rect;
+        rt.pointer_down(button_rect[0] + button_rect[2] * 0.5, button_rect[1] + button_rect[3] * 0.5);
+        rt.pointer_up(button_rect[0] + button_rect[2] * 0.5, button_rect[1] + button_rect[3] * 0.5);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.models_to_confirm(), vec![config::ModelKind::Selection, config::ModelKind::Layers]);
+        for key in ["download-confirm", "download-confirm-accept", "download-confirm-cancel"] {
+            assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(key)), "licence modal shows {key}");
+        }
+        let cancel_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("download-confirm-cancel"))
+            .unwrap()
+            .rect;
+        rt.pointer_down(cancel_rect[0] + cancel_rect[2] * 0.5, cancel_rect[1] + cancel_rect[3] * 0.5);
+        rt.pointer_up(cancel_rect[0] + cancel_rect[2] * 0.5, cancel_rect[1] + cancel_rect[3] * 0.5);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.download_confirmation.is_none());
+        let settings_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("settings"))
+            .unwrap()
+            .rect;
+        rt.pointer_down(settings_rect[0] + settings_rect[2] * 0.5, settings_rect[1] + settings_rect[3] * 0.5);
+        rt.pointer_up(settings_rect[0] + settings_rect[2] * 0.5, settings_rect[1] + settings_rect[3] * 0.5);
+        rt.frame(1.0 / 60.0);
+        let settings_card = rt
+            .elements()
+            .into_iter()
+            .rfind(|e| e.key.as_deref() == Some("settings"))
+            .unwrap()
+            .rect;
+        for key in ["download-layer-models", "download-selection-models"] {
+            let button_rect = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("Settings shows {key}"))
+                .rect;
+            assert!(
+                button_rect[0] + button_rect[2] <= settings_card[0] + settings_card[2] + 0.5,
+                "{key} ({button_rect:?}) fits inside Settings card ({settings_card:?})"
+            );
+        }
     }
 }
 

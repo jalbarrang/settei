@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use settei_core::download::ModelPackage;
 
 const SETTINGS_FILE: &str = "settings.json";
 const LAYER_MODEL_SUBFOLDER: &str = "i-see-through";
@@ -41,6 +42,30 @@ impl Settings {
 pub enum ModelKind {
     Layers,
     Selection,
+}
+
+impl ModelKind {
+    pub fn package(self) -> ModelPackage {
+        match self {
+            Self::Layers => ModelPackage::ISeeThrough,
+            Self::Selection => ModelPackage::Sam21Tiny,
+        }
+    }
+
+    pub fn subfolder(self) -> &'static str {
+        match self {
+            Self::Layers => LAYER_MODEL_SUBFOLDER,
+            Self::Selection => SELECTION_MODEL_SUBFOLDER,
+        }
+    }
+}
+
+pub fn managed_model_folder(kind: ModelKind) -> PathBuf {
+    let base = std::env::var_os("SETTEI_MODELS")
+        .map(PathBuf::from)
+        .or_else(|| settings_dir().map(|dir| dir.join("models")))
+        .unwrap_or_else(default_models_dir);
+    base.join(kind.subfolder())
 }
 
 fn default_models_dir() -> PathBuf {

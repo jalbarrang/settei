@@ -1,8 +1,8 @@
 use rune::tok::{Theme, radius, type_};
 use rune::{Cursor, El, TextStyle, Tx, col, el, row, text};
 
-use super::{button, heading, label, primary_button};
-use crate::state::{EngineState, State};
+use super::{button, download, heading, label, primary_button};
+use crate::state::{DownloadConfirmation, EngineState, State};
 
 pub fn view(s: &State, t: &Theme) -> El {
     let can_open = !s.is_busy();
@@ -64,12 +64,32 @@ fn models(s: &State, t: &Theme) -> El {
     match &s.engine_state {
         EngineState::Starting => col().child(label("Checking the models…", t)),
         EngineState::Ready { split_model, segment_anything, fal_key_ready } => {
-            let mut content = col().gap(4.0)
-                .child(line(split_model.is_ok(), "i-See-through layer model"))
+            let mut content = col().gap(6.0)
+                .child(line(split_model.is_ok(), "i-See-through layer model (optional)"))
                 .child(line(segment_anything.is_ok(), "Segment Anything (click to select)"))
                 .child(line(*fal_key_ready, if *fal_key_ready { "Nano Banana key (optional)" } else { "Nano Banana: no key (optional, add one in Settings)" }));
-            if !s.models_ready() {
-                content = content.child(label("Download the models (the README lists where), then choose their folders in Settings.", t).wrap());
+            if s.is_downloading() {
+                content = content.child(download::progress_banner(s, t, None, "welcome"));
+            } else if !s.models_ready() {
+                let missing_count = s.missing_model_kinds().len();
+                let download_label = if missing_count == 1 { "Download missing model…" } else { "Download models…" };
+                let can_download = !s.is_busy();
+                let download_btn = primary_button("welcome-download-models", download_label, t, can_download);
+                let download_btn = if can_download {
+                    download_btn.on_press(|s: &mut State| {
+                        s.open_download_confirmation(DownloadConfirmation::AllMissing);
+                    })
+                } else {
+                    download_btn
+                };
+                content = content
+                    .child(label("Download the models straight into Settei, or point Settings at folders you already have.", t).wrap())
+                    .child(
+                        row().gap(8.0)
+                            .child(download_btn)
+                            .child(button("settings", "Settings", t, true).on_press(|s: &mut State| s.settings_open = true)),
+                    );
+                return content;
             }
             content.child(button("settings", "Settings", t, true).on_press(|s: &mut State| s.settings_open = true))
         }

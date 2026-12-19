@@ -34,11 +34,15 @@ panic inside a request becomes `Err(text)` for that request only; the worker kee
 
 ## Models
 
-The user chooses one folder per model kind in Settings or in the Split layers panel
-(`app/src/config.rs` saves them in `settings.json`). Without a choice, Settei uses
-`i-see-through/` and `sam21-tiny/` inside `SETTEI_MODELS`, or inside `models/` in the
-workspace. The layer split model is optional: opening a picture never runs it, and the user
-runs it from the Split layers panel when they want to.
+The user can either download the default models in-app (from Welcome, Settings or the Split
+layers panel, after confirming each model's licence) or choose one folder per model kind in
+Settings (`app/src/config.rs` saves them in `settings.json`). In-app downloads go to
+`models/i-see-through/` and `models/sam21-tiny/` inside `SETTEI_MODELS` or Settei's settings
+folder, stream on a background thread with live progress and cancellation, verify pinned
+SHA-256 hashes, and automatically save and activate the folder when finished. Without a
+choice, Settei uses `i-see-through/` and `sam21-tiny/` inside `SETTEI_MODELS`, or inside
+`models/` in the workspace. The layer split model is optional: opening a picture never runs
+it, and the user runs it from the Split layers panel when they want to.
 
 - Split: `split::find_models` looks for `.onnx` files with `body`, `head` and `refiner` in
   their names. The depth model is not used.
@@ -80,6 +84,7 @@ both engines: 36% of the Teio JPEG canvas belonged to no layer.
 | `psd.rs` | A small layered PSD writer (8-bit RGB with alpha, raw channel data). |
 | `picture.rs` | `Rgba` pictures, loading (PNG, JPEG, WebP, with EXIF rotation) and saving. |
 | `onnx.rs` | One ONNX Runtime environment per process and model loading. |
+| `download.rs` | Pinned Hugging Face model catalog, streaming HTTPS download, SHA-256 verification, safe zip extraction and cancellation. |
 
 ## Export cleanup
 

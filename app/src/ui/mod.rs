@@ -1,4 +1,5 @@
 mod canvas;
+mod download;
 mod icons;
 mod settings;
 mod sidebar;
@@ -40,6 +41,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(settings::view(s, &t));
     } else if s.split_panel_open && s.doc.is_some() {
         root = root.child(split::view(s, &t));
+    }
+    if s.download_confirmation.is_some() {
+        root = root.child(download::confirmation_view(s, &t));
     }
     if s.pending_open.is_some() {
         root = root.child(unsaved_changes_prompt(s, &t));

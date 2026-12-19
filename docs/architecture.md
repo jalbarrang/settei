@@ -22,7 +22,8 @@ worker thread and talks to it with typed requests (see [Engine](engine.md)).
 | `app/src/ui/canvas.rs` | Picture display, pointer and gesture handling. |
 | `app/src/ui/sidebar.rs` | Right panel: layer list with buttons, export results, optional Nano Banana step. |
 | `app/src/ui/status.rs` | Bottom line: errors first, then progress, then pointer info and tool help. |
-| `app/src/ui/settings.rs` | Settings sheet: a model folder per kind with its check result, and the fal.ai key (kept in the system keychain). Also opens folder choosers for both panels. |
+| `app/src/ui/settings.rs` | Settings sheet: a model folder per kind with Download and Choose folder controls, check status, and the fal.ai key (kept in the system keychain). |
+| `app/src/ui/download.rs` | Model licence confirmation modal and reusable live download progress/cancel banner. |
 
 The Rust code follows the [comment policy](comment-policy.md): it has no comments, and
 intent is expressed through names, types and structure. This folder is the documentation.

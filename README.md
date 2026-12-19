@@ -37,10 +37,16 @@ on your computer, except the optional Nano Banana step.
 
 ## Supported models
 
-Settei has no model list of its own. Download the models from their authors, then open
-**Settings → Models → Choose folder…** for each kind. Settei looks for `.onnx` files by name in
-that folder and one level down, and checks each model's inputs and outputs when it loads it,
-so a wrong file gets a clear error instead of a crash.
+On first launch, click **Download models…** on the Welcome screen (or **Download…** in
+**Settings** or the **Split into layers** panel). Settei shows each model's Hugging Face
+source and licence terms for confirmation, downloads the pinned revision straight into
+Settei's app settings folder, checks every model weight file against its SHA-256 hash, and
+activates it automatically.
+
+You can also download models yourself and open **Settings → Models → Choose folder…** for
+each kind. Settei looks for `.onnx` files by name in that folder and one level down, and
+checks each model's inputs and outputs when it loads it, so a wrong file gets a clear error
+instead of a crash.
 
 | Kind | What Settei looks for | Where to get it |
 | --- | --- | --- |
@@ -68,7 +74,8 @@ cd settei
 cargo run --release --bin settei
 ```
 
-The first build takes a few minutes. Then choose the model folders in Settings.
+The first build takes a few minutes. On launch, click **Download models…** to fetch the
+default models with one click, or choose existing model folders in Settings.
 
 ```sh
 cargo test                   # unit, UI, parity and comment-lint tests

@@ -1,10 +1,15 @@
 use std::collections::{BTreeSet, HashMap};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 
 use rune::{Pixels, TextEdit, Waker};
+use settei_core::download::{DownloadProgress, catalog_entry, download_package};
 use settei_core::fill::FillOutcome;
 
-use crate::config::{ModelFolders, ModelKind, Settings};
+use crate::config::{ModelFolders, ModelKind, Settings, managed_model_folder};
 use crate::doc::{Brush, BrushMode, Doc, LayerId, LayerStackDirection, PixelRect, SoftStroke};
 use crate::engine::{Engine, EngineReply, EngineRequest, EngineResult};
 use crate::render::{self, RenderLook, View};
@@ -82,6 +87,32 @@ pub enum LayerNaming {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadConfirmation {
+    One(ModelKind),
+    AllMissing,
+}
+
+enum DownloadUpdate {
+    Progress(DownloadProgress),
+    Done(Result<(), String>),
+}
+
+pub struct ActiveModelDownload {
+    pub current_kind: ModelKind,
+    pub remaining: Vec<ModelKind>,
+    pub destination: PathBuf,
+    pub progress: Option<DownloadProgress>,
+    cancelled: Arc<AtomicBool>,
+    updates: Receiver<DownloadUpdate>,
+}
+
+impl ActiveModelDownload {
+    pub fn cancel_requested(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterSave {
     Save,
     OpenPending,
@@ -130,6 +161,9 @@ pub struct State {
     pub layer_name_edit: TextEdit,
     pub split_panel_open: bool,
     pub settings_open: bool,
+    pub download_confirmation: Option<DownloadConfirmation>,
+    pub active_download: Option<ActiveModelDownload>,
+    engine_restart_pending: bool,
     pub fal_key_edit: TextEdit,
     pub has_fal_key: bool,
     pub model_folders: ModelFolders,
@@ -175,6 +209,9 @@ impl Default for State {
             layer_name_edit: TextEdit::default(),
             split_panel_open: false,
             settings_open: false,
+            download_confirmation: None,
+            active_download: None,
+            engine_restart_pending: false,
             fal_key_edit: TextEdit::default(),
             has_fal_key: false,
             model_folders: settings.models,
@@ -222,6 +259,22 @@ fn copy_dir_contents(source: &Path, destination: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+pub fn format_download_status(title: &str, progress: &DownloadProgress) -> String {
+    let downloaded_mb = progress.downloaded_bytes as f64 / (1024.0 * 1024.0);
+    let step = if progress.file_count > 1 {
+        format!(" ({}/{})", progress.file_index + 1, progress.file_count)
+    } else {
+        String::new()
+    };
+    match progress.total_bytes {
+        Some(total) if total > 0 => {
+            let total_mb = total as f64 / (1024.0 * 1024.0);
+            format!("Downloading {title}{step}: {} ({downloaded_mb:.1} / {total_mb:.1} MB)", progress.file_name)
+        }
+        _ => format!("Downloading {title}{step}: {} ({downloaded_mb:.1} MB)", progress.file_name),
+    }
 }
 
 pub fn stored_fal_key() -> Option<String> {
@@ -283,13 +336,13 @@ impl State {
                 replies.push(reply);
             }
         }
-        let changed = !replies.is_empty();
+        let mut changed = !replies.is_empty();
         for reply in replies {
             match reply {
                 EngineReply::Progress { text } => self.working_message = Some(text),
                 EngineReply::Done { request_id, result } => {
                     let Some(job) = self.pending_jobs.remove(&request_id) else { continue };
-                    if !self.is_busy() {
+                    if !self.is_busy() && self.active_download.is_none() {
                         self.working_message = None;
                     }
                     match result {
@@ -299,7 +352,177 @@ impl State {
                 }
             }
         }
+        if self.process_download_updates() {
+            changed = true;
+        }
+        if self.engine_restart_pending && !self.is_busy() {
+            self.engine_restart_pending = false;
+            self.start_engine();
+            changed = true;
+        }
         changed
+    }
+
+    fn process_download_updates(&mut self) -> bool {
+        let mut updates = Vec::new();
+        if let Some(active) = &self.active_download {
+            while let Ok(update) = active.updates.try_recv() {
+                updates.push(update);
+            }
+        }
+        if updates.is_empty() {
+            return false;
+        }
+        for update in updates {
+            match update {
+                DownloadUpdate::Progress(progress) => {
+                    if let Some(active) = &mut self.active_download {
+                        let title = catalog_entry(active.current_kind.package()).title;
+                        self.working_message = Some(format_download_status(title, &progress));
+                        active.progress = Some(progress);
+                    }
+                }
+                DownloadUpdate::Done(result) => {
+                    let Some(finished) = self.active_download.take() else { continue };
+                    match result {
+                        Ok(()) => {
+                            let title = catalog_entry(finished.current_kind.package()).title;
+                            self.use_model_folder(finished.current_kind, finished.destination);
+                            if finished.cancelled.load(Ordering::Relaxed) {
+                                if !self.is_busy() {
+                                    self.working_message = None;
+                                }
+                                self.notice_message = Some(if finished.remaining.is_empty() {
+                                    format!("{title} downloaded and ready")
+                                } else {
+                                    format!("{title} downloaded; remaining downloads cancelled")
+                                });
+                            } else if !finished.remaining.is_empty() {
+                                self.start_model_download_queue(finished.remaining);
+                            } else {
+                                if !self.is_busy() {
+                                    self.working_message = None;
+                                }
+                                self.notice_message = Some(format!("{title} downloaded and ready"));
+                            }
+                        }
+                        Err(error) => {
+                            if !self.is_busy() {
+                                self.working_message = None;
+                            }
+                            if finished.cancelled.load(Ordering::Relaxed) {
+                                self.notice_message = Some("Download cancelled".into());
+                            } else {
+                                self.error_message = Some(format!("Could not download model: {error}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    pub fn is_downloading(&self) -> bool {
+        self.active_download.is_some()
+    }
+
+    pub fn missing_model_kinds(&self) -> Vec<ModelKind> {
+        let EngineState::Ready { split_model, segment_anything, .. } = &self.engine_state else {
+            return Vec::new();
+        };
+        let mut missing = Vec::new();
+        if segment_anything.is_err() {
+            missing.push(ModelKind::Selection);
+        }
+        if split_model.is_err() {
+            missing.push(ModelKind::Layers);
+        }
+        missing
+    }
+
+    pub fn models_to_confirm(&self) -> Vec<ModelKind> {
+        match self.download_confirmation {
+            Some(DownloadConfirmation::One(kind)) => vec![kind],
+            Some(DownloadConfirmation::AllMissing) => self.missing_model_kinds(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn open_download_confirmation(&mut self, confirmation: DownloadConfirmation) {
+        if self.is_downloading() {
+            return;
+        }
+        let kinds = match confirmation {
+            DownloadConfirmation::One(kind) => vec![kind],
+            DownloadConfirmation::AllMissing => self.missing_model_kinds(),
+        };
+        if kinds.is_empty() {
+            self.notice_message = Some("All models are already installed".into());
+            return;
+        }
+        self.download_confirmation = Some(confirmation);
+    }
+
+    pub fn cancel_download_confirmation(&mut self) {
+        self.download_confirmation = None;
+    }
+
+    pub fn confirm_model_download(&mut self) {
+        let kinds = self.models_to_confirm();
+        self.download_confirmation = None;
+        if !kinds.is_empty() {
+            self.start_model_download_queue(kinds);
+        }
+    }
+
+    pub fn cancel_model_download(&mut self) {
+        if let Some(active) = &self.active_download {
+            active.cancelled.store(true, Ordering::Relaxed);
+            self.working_message = Some("Cancelling download".into());
+        }
+    }
+
+    fn start_model_download_queue(&mut self, mut kinds: Vec<ModelKind>) {
+        if kinds.is_empty() {
+            return;
+        }
+        let current_kind = kinds.remove(0);
+        let destination = managed_model_folder(current_kind);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (sender, updates) = channel();
+        let thread_destination = destination.clone();
+        let thread_cancelled = Arc::clone(&cancelled);
+        let waker = self.waker.clone();
+        let package = current_kind.package();
+        self.error_message = None;
+        self.working_message = Some(format!("Downloading {}", catalog_entry(current_kind.package()).title));
+        std::thread::spawn(move || {
+            let wake = || {
+                if let Some(waker) = &waker {
+                    waker();
+                }
+            };
+            let on_progress = |progress: DownloadProgress| {
+                let _ = sender.send(DownloadUpdate::Progress(progress));
+                wake();
+            };
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                download_package(package, &thread_destination, &on_progress, &thread_cancelled)
+                    .map_err(|error| error.to_string())
+            }))
+            .unwrap_or_else(|_| Err("the model download hit an internal error".into()));
+            let _ = sender.send(DownloadUpdate::Done(result));
+            wake();
+        });
+        self.active_download = Some(ActiveModelDownload {
+            current_kind,
+            remaining: kinds,
+            destination,
+            progress: None,
+            cancelled,
+            updates,
+        });
     }
 
     fn finish_job(&mut self, job: PendingJob, result: EngineResult) {
@@ -946,7 +1169,12 @@ impl State {
         if let Err(error) = self.save_settings() {
             self.error_message = Some(format!("Could not save the model folder: {error}"));
         }
-        self.start_engine();
+        if self.is_busy() {
+            self.engine_restart_pending = true;
+        } else {
+            self.engine_restart_pending = false;
+            self.start_engine();
+        }
     }
 
     /// Moves `dir` to the front of the recent projects, dropping any older copy.
@@ -1042,5 +1270,27 @@ mod tests {
         let inside_folder = state.publish_result_folder(&export);
         assert_eq!(inside_folder, export, "legacy folder projects keep export/ inside the folder");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn download_completion_defers_engine_restart_while_busy_and_honours_cancel_for_queue() {
+        let mut state = State::default();
+        state.pending_jobs.insert(1, PendingJob::Export);
+        let (sender, updates) = channel();
+        let cancelled = Arc::new(AtomicBool::new(true));
+        state.active_download = Some(ActiveModelDownload {
+            current_kind: ModelKind::Selection,
+            remaining: vec![ModelKind::Layers],
+            destination: PathBuf::from("/models/sam21-tiny"),
+            progress: None,
+            cancelled,
+            updates,
+        });
+        sender.send(DownloadUpdate::Done(Ok(()))).unwrap();
+        assert!(state.process_download_updates());
+        assert!(state.pending_jobs.contains_key(&1), "in-flight Export is not dropped when download finishes");
+        assert!(state.engine_restart_pending, "engine restart waits until Export finishes");
+        assert!(state.active_download.is_none(), "cancelled queue does not launch the next model");
+        assert_eq!(state.model_folders.folder(ModelKind::Selection), PathBuf::from("/models/sam21-tiny"));
     }
 }

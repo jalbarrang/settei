@@ -90,7 +90,9 @@ them to a look-alike neighbour. If no layer is active, it prompts to pick one to
 
 - Welcome shows Open a picture…, three steps of the workflow, and model readiness
   (i-See-through, Segment Anything, Nano Banana key). Open works even before the models are
-  ready, since the layer split is optional.
+  ready, since the layer split is optional. When models are missing, Welcome shows a
+  **Download models…** button that opens the licence confirmation modal and downloads
+  missing models straight into Settei's model folder with live progress and a Cancel button.
 - Drop a picture or `.settei` project anywhere on the window to open it.
 - Opening a picture shows it right away in memory without creating a project or folder and
   without running the layer model. Drawing and selecting work before the first save. The
@@ -107,8 +109,10 @@ them to a look-alike neighbour. If no layer is active, it prompts to pick one to
   project file, or into `export/` inside a legacy project folder.
 - Opening another picture or project while the current document has unsaved work opens a
   Save changes? prompt with Save, Don't Save and Cancel. Cancel keeps the current document.
-- Settings has a Choose folder… button for each model kind, with the folder in use and
-  whether its files were found (or why not). Choosing a folder saves it and restarts the
-  engine worker; the buttons are off while a split, export or fill runs.
+- Settings has **Download…** and **Choose folder…** buttons for each model kind, with the
+  folder in use, live download progress when fetching, and whether its files were found (or
+  why not). Choosing or downloading a folder saves it and restarts the engine worker; the
+  buttons are off while a split, export, fill or download runs. The Split into layers panel
+  also offers **Download model…** directly when i-See-through is not installed yet.
 - Settings has a secure fal.ai key field, Close and Save key. Saving an empty field removes the
   stored key.

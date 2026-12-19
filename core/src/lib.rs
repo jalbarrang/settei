@@ -2,6 +2,7 @@ pub mod align;
 pub mod background;
 pub mod cleanup;
 pub mod cv_resize;
+pub mod download;
 pub mod fill;
 pub mod inpaint;
 pub mod mask;
