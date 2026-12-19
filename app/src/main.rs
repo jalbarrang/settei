@@ -294,6 +294,50 @@ mod tests {
         let (x2, y2) = window_point_for_image_pixel(&rt, 300.0, 400.0);
         assert!((x2 - x).abs() < 0.5 && (y2 - y).abs() < 0.5, "({x}, {y}) moved to ({x2}, {y2})");
     }
+
+    #[test]
+    fn toggling_translucent_mode_shows_opacity_and_soft_brush_sliders_in_sidebar() {
+        let folder = temporary_folder("translucent-ui");
+        let picture = folder.join("art.png");
+        write_test_picture(&picture);
+        let mut state = State::default();
+        state.open_picture_or_project(&picture);
+        let id = state.doc.as_mut().unwrap().add_empty_layer("blush", None);
+        state.set_active_layer(id);
+        let mut rt = Runtime::new(state, ui::view, (1280.0, 820.0), Env { system_dark: true, scale: 2.0 });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("layer-opacity-slider")));
+        let toggle = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("layer-mode-translucent"))
+            .unwrap()
+            .rect;
+        rt.pointer_down(toggle[0] + toggle[2] * 0.5, toggle[1] + toggle[3] * 0.5);
+        rt.pointer_up(toggle[0] + toggle[2] * 0.5, toggle[1] + toggle[3] * 0.5);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.active_layer_is_translucent());
+        for key in ["layer-opacity-slider", "brush-opacity-slider", "brush-hardness-slider"] {
+            assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(key)), "sidebar shows {key}");
+        }
+        let slider = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("layer-opacity-slider"))
+            .unwrap()
+            .rect;
+        let slider_y = slider[1] + slider[3] * 0.5;
+        rt.pointer_down(slider[0] + slider[2] * 0.5, slider_y);
+        rt.pointer_move(slider[0] + slider[2] * 0.4, slider_y);
+        rt.pointer_up(slider[0] + slider[2] * 0.4, slider_y);
+        rt.frame(1.0 / 60.0);
+        let opacity = rt.state.doc.as_ref().unwrap().layer(id).unwrap().opacity;
+        assert!((i32::from(opacity) - 40).abs() <= 2, "dragging slider sets layer opacity near 40%, got {opacity}");
+        rt.state.undo();
+        assert_eq!(rt.state.doc.as_ref().unwrap().layer(id).unwrap().opacity, 100, "one undo restores opacity drag");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }
 
 #[cfg(test)]

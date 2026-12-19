@@ -10,9 +10,10 @@ the optional layer split rewrites the project with the model layers.
 
 ```
 teio.settei (zip archive)
-├── settei.json     layers (id, name, colour, locked), back to front
+├── settei.json     layers (id, name, colour, locked, translucent, opacity), back to front
 ├── source.png      the picture at the model's size (straight-alpha RGBA)
-├── owner.png       which layer owns each pixel (layer id + 1, 0 = nobody)
+├── owner.png       which opaque layer owns each pixel (layer id + 1, 0 = nobody)
+├── masks/          8-bit alpha masks (<id>.png) for translucent layers (only when present)
 └── split/          raw i-See-through output (only after Run split)
 ```
 
@@ -34,23 +35,31 @@ inside their folder.
     "height": 1024,
     "next_id": 7,
     "layers": [
-      {"id": 0, "name": "back hair", "colour": "#e6194b", "locked": false}
+      {"id": 0, "name": "back hair", "colour": "#e6194b", "locked": false, "translucent": false, "opacity": 100}
     ]
   }
   ```
 
   `layers` is ordered back to front. `id` is a `u16` layer id; `next_id` is the next unused
   id. `colour` is `#rrggbb`, the tint used for that layer in the editor. `locked` is optional
-  (defaults to `false`); a locked layer rejects pixel edits and deletion. The Rust side reads
-  and writes `settei.json` and `owner.png`; `settei-core` writes the remaining files.
+  (defaults to `false`); a locked layer rejects pixel edits and deletion. `translucent`
+  (defaults to `false`) marks a soft/translucent overlay layer whose pixels live in
+  `masks/<id>.png` instead of `owner.png`, so it sits over normal layers without stealing
+  their pixel ownership. `opacity` (0–100, defaults to `100`) scales a translucent layer's
+  rendered and exported alpha. The Rust side reads and writes `settei.json`, `owner.png` and
+  `masks/`; `settei-core` writes the remaining files.
 
 - **`source.png`** is the picture at the model's canvas size in straight-alpha RGBA. A
   pixel is visible when its alpha is above `VISIBLE_ALPHA_THRESHOLD` (128), matching
   `settei_core::project::VISIBLE_ALPHA`.
 
 - **`owner.png`** is an 8-bit grayscale image the same size as `source.png`. Each byte is
-  layer id + 1 for the owning layer, or 0 for no layer. The Rust document uses `-1`
+  layer id + 1 for the owning opaque layer, or 0 for no layer. The Rust document uses `-1`
   (`NO_LAYER`) internally for "nobody owns this pixel". Only visible pixels are ever owned.
+
+- **`masks/<id>.png`** (only for layers with `"translucent": true`) is an 8-bit grayscale
+  image the same size as `source.png` storing per-pixel mask alpha (`0`–`255`). At export,
+  this mask is multiplied by `opacity / 100` to form the layer's effective alpha.
 
 - **`split/`** is the raw i-See-through output, made when the optional layer split runs, kept
   so export can rebuild layer images:

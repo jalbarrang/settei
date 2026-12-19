@@ -73,6 +73,19 @@ pub fn inpaint_into(image: &mut Rgba, target: &Mask, known: &Mask) {
     }
 }
 
+pub fn inpaint_rgb_preserving_alpha(image: &mut Rgba, target: &Mask, known: &Mask) {
+    if !target.any() || !known.any() {
+        return;
+    }
+    let mut rgb: Vec<u8> = image.pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    inpaint_telea(&mut rgb, image.width, image.height, &known.not().bits, INPAINT_RADIUS);
+    for i in 0..image.pixel_count() {
+        if target.get(i) {
+            image.pixels[i * 4..i * 4 + 3].copy_from_slice(&rgb[i * 3..i * 3 + 3]);
+        }
+    }
+}
+
 pub fn drop_specks(layers: &mut [Layer]) {
     for (_, image) in layers.iter_mut() {
         let paint = painted(image);
@@ -174,9 +187,13 @@ pub fn give_outlines(source: &Rgba, layers: &mut [Layer], parts: &[String]) -> u
 }
 
 pub fn fill_holes(source: &Rgba, layers: &mut [Layer]) -> usize {
+    fill_holes_outside(source, layers, &Mask::new(source.width, source.height))
+}
+
+pub fn fill_holes_outside(source: &Rgba, layers: &mut [Layer], covered: &Mask) -> usize {
     let (width, height) = source.size();
     let own = owners(layers);
-    let holes = Mask::from_fn(width, height, |i| source.alpha(i) > SOLID_ALPHA && own[i] < 0);
+    let holes = Mask::from_fn(width, height, |i| source.alpha(i) > SOLID_ALPHA && own[i] < 0 && !covered.get(i));
     if !holes.any() {
         return 0;
     }

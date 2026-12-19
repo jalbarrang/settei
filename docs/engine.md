@@ -97,6 +97,26 @@ both engines: 36% of the Teio JPEG canvas belonged to no layer.
 
 A layer counts as "changed" when the user added it or it gained more than 50 px.
 
+## Translucent layers
+
+Layers marked `translucent` in `settei.json` keep their own 0–255 alpha masks in
+`masks/<id>.png` and do not compete for `owner.png`. During `project::export_project`:
+
+1. Opaque layers run through the cleanup pipeline above first; `fill_holes_outside` skips
+   unowned pixels that are already covered by a translucent layer.
+2. **Background inpainting.** For each opaque layer behind a translucent layer, covered
+   pixels are Telea-inpainted from the layer's surrounding uncovered pixels (preserving
+   original alpha) when at least 20% and at least 16 pixels of that layer lie outside the
+   translucent cover. Layers completely covered by a translucent overlay (such as irises
+   behind glasses lenses) are kept intact instead of erased.
+3. **Color unmixing.** Walking back to front, each translucent layer's effective alpha is
+   `(mask / 255) * (opacity / 100)`. Over an opaque/composited background, RGB is unmixed
+   from `source.png` using Tikhonov-regularized inversion
+   `C_back + (C_src - C_back) * (a / (a^2 + 0.005))` so soft feather edges stay noise-free
+   while compositing `translucent OVER background` reconstructs the source art.
+4. **Front occlusion.** Translucent pixels behind an opaque layer in front are Telea-inpainted
+   from the translucent layer's own visible pixels so foreground colours do not bleed in.
+
 ## Nano Banana fill
 
 For each chosen layer, `fill.rs`:

@@ -37,6 +37,10 @@ impl Mask {
         self.bits[i]
     }
 
+    pub fn set(&mut self, i: usize, value: bool) {
+        self.bits[i] = value;
+    }
+
     pub fn zip_with(&self, other: &Mask, f: impl Fn(bool, bool) -> bool) -> Mask {
         Mask { width: self.width, height: self.height, bits: self.bits.iter().zip(&other.bits).map(|(&a, &b)| f(a, b)).collect() }
     }

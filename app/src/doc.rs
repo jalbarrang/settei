@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::io::{self, BufWriter};
@@ -18,6 +19,10 @@ const LAYER_PALETTE: [&str; 20] = [
 pub type LayerId = u16;
 pub const NO_LAYER: i16 = -1;
 
+fn default_layer_opacity() -> u8 {
+    100
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Layer {
     pub id: LayerId,
@@ -26,6 +31,10 @@ pub struct Layer {
     pub colour_hex: String,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub translucent: bool,
+    #[serde(default = "default_layer_opacity")]
+    pub opacity: u8,
 }
 
 impl Layer {
@@ -53,6 +62,7 @@ struct ProjectMeta {
 struct UndoSnapshot {
     owner_by_pixel: Vec<i16>,
     layers: Vec<Layer>,
+    translucent_masks: HashMap<LayerId, Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +97,18 @@ pub struct Brush {
     pub layer: LayerId,
     pub mode: BrushMode,
     pub radius: f32,
+    pub opacity: u8,
+    pub hardness: u8,
+}
+
+#[derive(Clone)]
+pub struct SoftStroke {
+    pub layer: LayerId,
+    pub mode: BrushMode,
+    pub opacity: u8,
+    pub hardness: u8,
+    base_mask: Vec<u8>,
+    coverage: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +132,7 @@ pub struct Doc {
     pub source_rgba: Vec<u8>,
     pub owner_by_pixel: Vec<i16>,
     pub layers: Vec<Layer>,
+    pub translucent_masks: HashMap<LayerId, Vec<u8>>,
     pub has_split: bool,
     next_layer_id: LayerId,
     undo_history: Vec<UndoSnapshot>,
@@ -137,6 +160,24 @@ impl Doc {
             return Err(io::Error::other("source.png, owner.png and settei.json disagree on the size"));
         }
         let owner_by_pixel = owner_bytes.iter().map(|&value| i16::from(value) - 1).collect();
+        let pixel_count = (width * height) as usize;
+        let mut translucent_masks = HashMap::new();
+        for layer in &meta.layers {
+            if !layer.translucent {
+                continue;
+            }
+            let mask_path = dir.join("masks").join(format!("{}.png", layer.id));
+            let mask = if mask_path.exists() {
+                let (mask_width, mask_height, mask_bytes) = read_png_as(&mask_path, png::ColorType::Grayscale)?;
+                if (mask_width, mask_height) != (width, height) {
+                    return Err(io::Error::other(format!("masks/{}.png disagrees on the size", layer.id)));
+                }
+                mask_bytes
+            } else {
+                vec![0u8; pixel_count]
+            };
+            translucent_masks.insert(layer.id, mask);
+        }
         Ok(Doc {
             dir: Some(dir.to_owned()),
             project_file: None,
@@ -146,6 +187,7 @@ impl Doc {
             source_rgba,
             owner_by_pixel,
             layers: meta.layers,
+            translucent_masks,
             has_split: dir.join("split").join("layers.json").exists(),
             next_layer_id: meta.next_layer_id,
             undo_history: Vec::new(),
@@ -175,6 +217,7 @@ impl Doc {
             source_rgba: picture.pixels,
             owner_by_pixel: vec![NO_LAYER; pixel_count],
             layers: Vec::new(),
+            translucent_masks: HashMap::new(),
             has_split: false,
             next_layer_id: 0,
             undo_history: Vec::new(),
@@ -285,6 +328,49 @@ impl Doc {
         replace_file_atomically(&dir.join("settei.json"), &dir.join(".settei.json.tmp"), |temporary| {
             std::fs::write(temporary, json)
         })?;
+        self.write_translucent_masks(dir)?;
+        Ok(())
+    }
+
+    fn write_translucent_masks(&self, dir: &Path) -> io::Result<()> {
+        let masks_dir = dir.join("masks");
+        let translucent_ids: HashSet<LayerId> = self
+            .layers
+            .iter()
+            .filter(|layer| layer.translucent)
+            .map(|layer| layer.id)
+            .collect();
+        if translucent_ids.is_empty() {
+            if masks_dir.exists() {
+                std::fs::remove_dir_all(&masks_dir)?;
+            }
+            return Ok(());
+        }
+        std::fs::create_dir_all(&masks_dir)?;
+        let pixel_count = (self.width * self.height) as usize;
+        let expected_names: HashSet<String> = translucent_ids.iter().map(|id| format!("{id}.png")).collect();
+        for entry in std::fs::read_dir(&masks_dir)? {
+            let entry = entry?;
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if !expected_names.contains(&file_name) && entry.file_type()?.is_file() {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        for id in translucent_ids {
+            let fallback;
+            let mask = match self.translucent_masks.get(&id) {
+                Some(mask) => mask.as_slice(),
+                None => {
+                    fallback = vec![0u8; pixel_count];
+                    fallback.as_slice()
+                }
+            };
+            let final_path = masks_dir.join(format!("{id}.png"));
+            let temporary_path = masks_dir.join(format!(".{id}.png.tmp"));
+            replace_file_atomically(&final_path, &temporary_path, |temporary| {
+                write_png(temporary, self.width, self.height, png::ColorType::Grayscale, mask)
+            })?;
+        }
         Ok(())
     }
 
@@ -296,11 +382,22 @@ impl Doc {
         self.layers.iter().find(|layer| layer.id == id)
     }
 
+    pub fn translucent_mask(&self, id: LayerId) -> Option<&[u8]> {
+        self.translucent_masks.get(&id).map(Vec::as_slice)
+    }
+
     pub fn layer_pixel_counts(&self) -> Vec<u32> {
         let mut counts = vec![0u32; self.next_layer_id as usize + 1];
         for &owner in &self.owner_by_pixel {
             if owner >= 0 {
                 counts[owner as usize] += 1;
+            }
+        }
+        for layer in &self.layers {
+            if layer.translucent
+                && let Some(mask) = self.translucent_masks.get(&layer.id)
+            {
+                counts[layer.id as usize] = mask.iter().filter(|&&alpha| alpha > 0).count() as u32;
             }
         }
         counts
@@ -314,7 +411,7 @@ impl Doc {
             .count()
     }
 
-    pub fn layer_at_pixel(&self, x: i32, y: i32) -> Option<LayerId> {
+    pub fn opaque_layer_at_pixel(&self, x: i32, y: i32) -> Option<LayerId> {
         if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
             return None;
         }
@@ -322,10 +419,31 @@ impl Doc {
         (owner >= 0).then_some(owner as LayerId)
     }
 
+    pub fn translucent_layer_at_pixel(&self, x: i32, y: i32) -> Option<LayerId> {
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return None;
+        }
+        let pixel_index = (y as u32 * self.width + x as u32) as usize;
+        for layer in self.layers.iter().rev() {
+            if layer.translucent
+                && layer.opacity > 0
+                && self.translucent_masks.get(&layer.id).is_some_and(|mask| mask[pixel_index] > 0)
+            {
+                return Some(layer.id);
+            }
+        }
+        None
+    }
+
+    pub fn layer_at_pixel(&self, x: i32, y: i32) -> Option<LayerId> {
+        self.translucent_layer_at_pixel(x, y).or_else(|| self.opaque_layer_at_pixel(x, y))
+    }
+
     pub fn record_undo_snapshot(&mut self) {
         self.undo_history.push(UndoSnapshot {
             owner_by_pixel: self.owner_by_pixel.clone(),
             layers: self.layers.clone(),
+            translucent_masks: self.translucent_masks.clone(),
         });
         if self.undo_history.len() > UNDO_HISTORY_LIMIT {
             self.undo_history.remove(0);
@@ -341,11 +459,118 @@ impl Doc {
         let Some(snapshot) = self.undo_history.pop() else { return false };
         self.owner_by_pixel = snapshot.owner_by_pixel;
         self.layers = snapshot.layers;
+        self.translucent_masks = snapshot.translucent_masks;
         self.has_unsaved_changes = true;
         true
     }
 
+    pub fn begin_soft_stroke(
+        &mut self,
+        layer: LayerId,
+        mode: BrushMode,
+        opacity: u8,
+        hardness: u8,
+    ) -> Option<SoftStroke> {
+        if !self.layer(layer).is_some_and(|entry| entry.translucent) {
+            return None;
+        }
+        let pixel_count = (self.width * self.height) as usize;
+        let base_mask = self
+            .translucent_masks
+            .entry(layer)
+            .or_insert_with(|| vec![0u8; pixel_count])
+            .clone();
+        Some(SoftStroke {
+            layer,
+            mode,
+            opacity: opacity.clamp(1, 100),
+            hardness: hardness.min(100),
+            base_mask,
+            coverage: vec![0.0; pixel_count],
+        })
+    }
+
+    pub fn soft_brush(
+        &mut self,
+        stroke: &mut SoftStroke,
+        radius: f32,
+        from: [f32; 2],
+        to: [f32; 2],
+    ) -> Option<PixelRect> {
+        let stamp_radius = radius.max(0.5);
+        let length = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
+        let step_size = (stamp_radius * 0.25).max(0.5);
+        let step_count = (length / step_size).ceil().max(1.0) as usize;
+        let mut changed_bounds: Option<PixelRect> = None;
+        for step in 0..=step_count {
+            let progress = step as f32 / step_count as f32;
+            let centre_x = from[0] + (to[0] - from[0]) * progress;
+            let centre_y = from[1] + (to[1] - from[1]) * progress;
+            if let Some(bounds) = self.soft_stamp(stroke, stamp_radius, [centre_x, centre_y]) {
+                changed_bounds = Some(match changed_bounds {
+                    Some(existing) => existing.union(bounds),
+                    None => bounds,
+                });
+            }
+        }
+        changed_bounds
+    }
+
+    fn soft_stamp(&mut self, stroke: &mut SoftStroke, radius: f32, [centre_x, centre_y]: [f32; 2]) -> Option<PixelRect> {
+        let min_x = (centre_x - radius).floor().max(0.0) as u32;
+        let min_y = (centre_y - radius).floor().max(0.0) as u32;
+        let max_x = ((centre_x + radius).ceil() + 1.0).min(self.width as f32).max(0.0) as u32;
+        let max_y = ((centre_y + radius).ceil() + 1.0).min(self.height as f32).max(0.0) as u32;
+        if min_x >= max_x || min_y >= max_y {
+            return None;
+        }
+        let pixel_count = (self.width * self.height) as usize;
+        let hardness = f32::from(stroke.hardness) / 100.0;
+        let opacity = f32::from(stroke.opacity) / 100.0;
+        let source_rgba = &self.source_rgba;
+        let width = self.width;
+        let mask = self
+            .translucent_masks
+            .entry(stroke.layer)
+            .or_insert_with(|| vec![0u8; pixel_count]);
+        for y in min_y..max_y {
+            for x in min_x..max_x {
+                let offset_x = x as f32 + 0.5 - centre_x;
+                let offset_y = y as f32 + 0.5 - centre_y;
+                let normalized = (offset_x * offset_x + offset_y * offset_y).sqrt() / radius;
+                if normalized >= 1.0 {
+                    continue;
+                }
+                let pixel_index = (y * width + x) as usize;
+                if source_rgba[pixel_index * 4 + 3] == 0 {
+                    continue;
+                }
+                let falloff = if hardness >= 0.99 {
+                    1.0
+                } else {
+                    let edge = ((normalized - hardness) / (1.0 - hardness)).clamp(0.0, 1.0);
+                    1.0 - edge * edge * (3.0 - 2.0 * edge)
+                };
+                if falloff <= stroke.coverage[pixel_index] {
+                    continue;
+                }
+                stroke.coverage[pixel_index] = falloff;
+                let strength = falloff * opacity;
+                let base = f32::from(stroke.base_mask[pixel_index]) / 255.0;
+                let updated = match stroke.mode {
+                    BrushMode::Paint => base + (1.0 - base) * strength,
+                    BrushMode::Erase => base * (1.0 - strength),
+                };
+                mask[pixel_index] = (updated * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Some(PixelRect { x0: min_x, y0: min_y, x1: max_x, y1: max_y })
+    }
+
     pub fn brush(&mut self, brush: Brush, from: [f32; 2], to: [f32; 2]) -> Option<PixelRect> {
+        if let Some(mut stroke) = self.begin_soft_stroke(brush.layer, brush.mode, brush.opacity, brush.hardness) {
+            return self.soft_brush(&mut stroke, brush.radius, from, to);
+        }
         let stamp = Brush { radius: brush.radius.max(0.5), ..brush };
         let stamp_radius = stamp.radius;
         let length = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
@@ -365,7 +590,7 @@ impl Doc {
         changed_bounds
     }
 
-    fn stamp(&mut self, Brush { layer, mode, radius }: Brush, [centre_x, centre_y]: [f32; 2]) -> Option<PixelRect> {
+    fn stamp(&mut self, Brush { layer, mode, radius, .. }: Brush, [centre_x, centre_y]: [f32; 2]) -> Option<PixelRect> {
         let min_x = (centre_x - radius).floor().max(0.0) as u32;
         let min_y = (centre_y - radius).floor().max(0.0) as u32;
         let max_x = ((centre_x + radius).ceil() + 1.0).min(self.width as f32).max(0.0) as u32;
@@ -396,8 +621,25 @@ impl Doc {
         Some(PixelRect { x0: min_x, y0: min_y, x1: max_x, y1: max_y })
     }
 
-    pub fn assign_selection_to_layer(&mut self, layer: LayerId, selection_mask: &[bool]) {
+    pub fn assign_selection_with_opacity(&mut self, layer: LayerId, selection_mask: &[bool], opacity: u8) {
         self.record_undo_snapshot();
+        if self.layer(layer).is_some_and(|entry| entry.translucent) {
+            let pixel_count = (self.width * self.height) as usize;
+            let strength = f32::from(opacity.clamp(1, 100)) / 100.0;
+            let source_rgba = &self.source_rgba;
+            let mask = self
+                .translucent_masks
+                .entry(layer)
+                .or_insert_with(|| vec![0u8; pixel_count]);
+            for (pixel_index, &selected) in selection_mask.iter().enumerate() {
+                if selected && source_rgba[pixel_index * 4 + 3] > 0 {
+                    let base = f32::from(mask[pixel_index]) / 255.0;
+                    let updated = base + (1.0 - base) * strength;
+                    mask[pixel_index] = (updated * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            return;
+        }
         for (pixel_index, &selected) in selection_mask.iter().enumerate() {
             if selected && self.is_pixel_visible(pixel_index) {
                 self.owner_by_pixel[pixel_index] = layer as i16;
@@ -413,7 +655,17 @@ impl Doc {
             .and_then(|layer_id| self.layer_index(layer_id))
             .map_or(self.layers.len(), |index| index + 1);
         let colour_hex = LAYER_PALETTE[id as usize % LAYER_PALETTE.len()].to_string();
-        self.layers.insert(insert_at, Layer { id, name: name.to_string(), colour_hex, locked: false });
+        self.layers.insert(
+            insert_at,
+            Layer {
+                id,
+                name: name.to_string(),
+                colour_hex,
+                locked: false,
+                translucent: false,
+                opacity: default_layer_opacity(),
+            },
+        );
         id
     }
 
@@ -424,6 +676,48 @@ impl Doc {
         }
         self.record_undo_snapshot();
         self.layers[index].locked = locked;
+    }
+
+    pub fn set_layer_translucent(&mut self, id: LayerId, translucent: bool) {
+        let Some(index) = self.layer_index(id) else { return };
+        if self.layers[index].translucent == translucent {
+            return;
+        }
+        self.record_undo_snapshot();
+        let pixel_count = (self.width * self.height) as usize;
+        if translucent {
+            let mut mask = vec![0u8; pixel_count];
+            let target_id = id as i16;
+            for (pixel_index, owner) in self.owner_by_pixel.iter_mut().enumerate() {
+                if *owner == target_id {
+                    mask[pixel_index] = 255;
+                    *owner = NO_LAYER;
+                }
+            }
+            self.translucent_masks.insert(id, mask);
+            self.layers[index].translucent = true;
+        } else {
+            if let Some(mask) = self.translucent_masks.remove(&id) {
+                for (pixel_index, &alpha) in mask.iter().enumerate() {
+                    if alpha > VISIBLE_ALPHA_THRESHOLD && self.is_pixel_visible(pixel_index) {
+                        self.owner_by_pixel[pixel_index] = id as i16;
+                    }
+                }
+            }
+            self.layers[index].translucent = false;
+            self.layers[index].opacity = default_layer_opacity();
+        }
+    }
+
+    pub fn set_layer_opacity_without_undo(&mut self, id: LayerId, opacity: u8) -> bool {
+        let clamped = opacity.min(100);
+        let Some(index) = self.layer_index(id) else { return false };
+        if self.layers[index].opacity == clamped {
+            return false;
+        }
+        self.layers[index].opacity = clamped;
+        self.has_unsaved_changes = true;
+        true
     }
 
     pub fn rename_layer(&mut self, id: LayerId, name: &str) {
@@ -439,6 +733,7 @@ impl Doc {
         let Some(index) = self.layer_index(id) else { return };
         self.record_undo_snapshot();
         self.layers.remove(index);
+        self.translucent_masks.remove(&id);
         let deleted_id = id as i16;
         for owner in &mut self.owner_by_pixel {
             if *owner == deleted_id {
@@ -500,10 +795,11 @@ fn write_project_archive(workspace: &Path, archive_path: &Path) -> io::Result<()
         for name in ["settei.json", "source.png", "owner.png"] {
             write_zip_entry(&mut zip, name, &workspace.join(name))?;
         }
-        let mut split_entries = Vec::new();
-        collect_archive_files(workspace, &workspace.join("split"), &mut split_entries)?;
-        split_entries.sort();
-        for (name, path) in split_entries {
+        let mut extra_entries = Vec::new();
+        collect_archive_files(workspace, &workspace.join("split"), &mut extra_entries)?;
+        collect_archive_files(workspace, &workspace.join("masks"), &mut extra_entries)?;
+        extra_entries.sort();
+        for (name, path) in extra_entries {
             write_zip_entry(&mut zip, &name, &path)?;
         }
         zip.finish().map_err(io::Error::other)?;
@@ -576,7 +872,7 @@ fn extract_project_archive(archive_path: &Path, workspace: &Path) -> io::Result<
             "settei.json" => got_meta = true,
             "source.png" => got_source = true,
             "owner.png" => got_owner = true,
-            _ if name.starts_with("split/") => {}
+            _ if name.starts_with("split/") || name.starts_with("masks/") => {}
             _ => continue,
         }
         let destination = workspace.join(&name);
@@ -672,7 +968,14 @@ mod tests {
             }
         }
         let owner_by_pixel = (0..16).map(|index| if index % 4 < 2 { 0 } else { NO_LAYER }).collect();
-        let layers = vec![Layer { id: 0, name: "body".into(), colour_hex: "#ff0000".into(), locked: false }];
+        let layers = vec![Layer {
+            id: 0,
+            name: "body".into(),
+            colour_hex: "#ff0000".into(),
+            locked: false,
+            translucent: false,
+            opacity: 100,
+        }];
         Doc {
             dir: None,
             project_file: None,
@@ -682,6 +985,7 @@ mod tests {
             source_rgba,
             owner_by_pixel,
             layers,
+            translucent_masks: HashMap::new(),
             has_split: true,
             next_layer_id: 1,
             undo_history: Vec::new(),
@@ -693,11 +997,11 @@ mod tests {
     fn the_brush_only_paints_visible_pixels_and_take_only_removes_its_own() {
         let mut doc = fixture_doc();
         let hair = doc.add_empty_layer("hair", None);
-        doc.brush(Brush { layer: hair, mode: BrushMode::Paint, radius: 10.0 }, [2.0, 2.0], [2.0, 2.0]);
+        doc.brush(Brush { layer: hair, mode: BrushMode::Paint, radius: 10.0, opacity: 100, hardness: 100 }, [2.0, 2.0], [2.0, 2.0]);
         assert_eq!(doc.layer_pixel_counts()[hair as usize], 8, "the whole visible half, none of the transparent half");
-        doc.brush(Brush { layer: 0, mode: BrushMode::Erase, radius: 10.0 }, [2.0, 2.0], [2.0, 2.0]);
+        doc.brush(Brush { layer: 0, mode: BrushMode::Erase, radius: 10.0, opacity: 100, hardness: 100 }, [2.0, 2.0], [2.0, 2.0]);
         assert_eq!(doc.layer_pixel_counts()[hair as usize], 8, "taking out body pixels leaves hair alone");
-        doc.brush(Brush { layer: hair, mode: BrushMode::Erase, radius: 0.5 }, [0.5, 0.5], [0.5, 0.5]);
+        doc.brush(Brush { layer: hair, mode: BrushMode::Erase, radius: 0.5, opacity: 100, hardness: 100 }, [0.5, 0.5], [0.5, 0.5]);
         assert_eq!(doc.unowned_visible_pixel_count(), 1);
     }
 
@@ -706,7 +1010,7 @@ mod tests {
         let mut doc = fixture_doc();
         doc.source_rgba.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
         let id = doc.add_empty_layer("line", None);
-        doc.brush(Brush { layer: id, mode: BrushMode::Paint, radius: 0.5 }, [0.5, 0.5], [3.5, 3.5]);
+        doc.brush(Brush { layer: id, mode: BrushMode::Paint, radius: 0.5, opacity: 100, hardness: 100 }, [0.5, 0.5], [3.5, 3.5]);
         for pixel in 0..4 {
             assert_eq!(doc.layer_at_pixel(pixel, pixel), Some(id), "diagonal pixel {pixel}");
         }
@@ -716,7 +1020,7 @@ mod tests {
     fn undo_restores_pixels_and_layers() {
         let mut doc = fixture_doc();
         let id = doc.add_empty_layer("cape", Some(0));
-        doc.assign_selection_to_layer(id, &[true; 16]);
+        doc.assign_selection_with_opacity(id, &[true; 16], 100);
         assert_eq!(doc.layer_pixel_counts()[id as usize], 8);
         doc.delete_layer(id);
         assert!(doc.layer(id).is_none());
@@ -848,5 +1152,68 @@ mod tests {
         assert_eq!(doc.layers[0].id, a);
         doc.move_layer_in_stack(a, LayerStackDirection::TowardBack);
         assert_eq!(doc.layers[0].id, a, "already at the back");
+    }
+
+    #[test]
+    fn translucent_soft_brush_preserves_owners_feathers_and_caps_single_stroke_opacity() {
+        let mut doc = fixture_doc();
+        doc.width = 16;
+        doc.height = 16;
+        doc.source_rgba = vec![255u8; 16 * 16 * 4];
+        doc.owner_by_pixel = vec![0i16; 16 * 16];
+        let blush = doc.add_empty_layer("blush", Some(0));
+        doc.set_layer_translucent(blush, true);
+        let mut stroke = doc.begin_soft_stroke(blush, BrushMode::Paint, 50, 0).unwrap();
+        doc.soft_brush(&mut stroke, 5.0, [8.5, 8.5], [8.5, 8.5]);
+        doc.soft_brush(&mut stroke, 5.0, [8.5, 8.5], [8.5, 8.5]);
+        assert!(doc.owner_by_pixel.iter().all(|&owner| owner == 0), "translucent painting never steals opaque owners");
+        let mask = doc.translucent_mask(blush).unwrap();
+        let centre = mask[8 * 16 + 8];
+        let edge = mask[8 * 16 + 11];
+        assert!((i32::from(centre) - 128).abs() <= 1, "single stroke caps at 50% opacity, got {centre}");
+        assert!(edge > 0 && edge < centre, "soft brush feathers toward the edge: centre {centre}, edge {edge}");
+        let mut second = doc.begin_soft_stroke(blush, BrushMode::Paint, 50, 100).unwrap();
+        doc.soft_brush(&mut second, 2.0, [8.5, 8.5], [8.5, 8.5]);
+        assert!(doc.translucent_mask(blush).unwrap()[8 * 16 + 8] > centre, "a second stroke builds alpha higher");
+        let mut erase = doc.begin_soft_stroke(blush, BrushMode::Erase, 50, 100).unwrap();
+        doc.soft_brush(&mut erase, 2.0, [8.5, 8.5], [8.5, 8.5]);
+        assert!(doc.translucent_mask(blush).unwrap()[8 * 16 + 8] < 140, "erase lowers alpha smoothly");
+        assert!(doc.owner_by_pixel.iter().all(|&owner| owner == 0), "erasing translucent mask leaves body owned");
+    }
+
+    #[test]
+    fn translucent_layer_converts_undoes_and_round_trips_through_settei_archive() {
+        let folder = temporary_folder("translucent-archive");
+        let picture = folder.join("art.png");
+        write_test_picture(&picture);
+        let project = folder.join("art.settei");
+        let mut doc = Doc::open_picture(&picture).unwrap();
+        let face = doc.add_empty_layer("face", None);
+        doc.assign_selection_with_opacity(face, &[true; 24], 100);
+        let blush = doc.add_empty_layer("blush", Some(face));
+        doc.set_layer_translucent(blush, true);
+        doc.set_layer_opacity_without_undo(blush, 60);
+        let mut selection = vec![false; 24];
+        selection[5] = true;
+        selection[6] = true;
+        doc.assign_selection_with_opacity(blush, &selection, 50);
+        assert_eq!(doc.owner_by_pixel[5], face as i16, "selection into translucent layer keeps underlying owner");
+        let mask_before_save = doc.translucent_mask(blush).unwrap().to_vec();
+        assert!((i32::from(mask_before_save[5]) - 128).abs() <= 1);
+        doc.save_archive_to(&project).unwrap();
+        let names = archive_entry_names(&project);
+        assert!(names.contains(&format!("masks/{blush}.png")), "archive stores translucent mask: {names:?}");
+        let reopened = Doc::open(&project).unwrap();
+        let reopened_blush = reopened.layer(blush).unwrap();
+        assert!(reopened_blush.translucent);
+        assert_eq!(reopened_blush.opacity, 60);
+        assert_eq!(reopened.translucent_mask(blush).unwrap(), mask_before_save.as_slice());
+        doc.set_layer_translucent(blush, false);
+        assert!(!doc.layer(blush).unwrap().translucent);
+        assert!(doc.translucent_mask(blush).is_none());
+        assert!(doc.undo());
+        assert!(doc.layer(blush).unwrap().translucent);
+        assert_eq!(doc.translucent_mask(blush).unwrap(), mask_before_save.as_slice());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

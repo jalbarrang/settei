@@ -5,7 +5,7 @@ use rune::{Pixels, TextEdit, Waker};
 use settei_core::fill::FillOutcome;
 
 use crate::config::{ModelFolders, ModelKind, Settings};
-use crate::doc::{Brush, BrushMode, Doc, LayerId, LayerStackDirection, PixelRect};
+use crate::doc::{Brush, BrushMode, Doc, LayerId, LayerStackDirection, PixelRect, SoftStroke};
 use crate::engine::{Engine, EngineReply, EngineRequest, EngineResult};
 use crate::render::{self, RenderLook, View};
 
@@ -16,6 +16,9 @@ const ZOOM_STEP_FACTOR: f32 = 1.25;
 const BRUSH_SIZE_STEP_FACTOR: f32 = 1.25;
 const MIN_BRUSH_RADIUS: f32 = 1.0;
 const MAX_BRUSH_RADIUS: f32 = 120.0;
+const MIN_BRUSH_OPACITY: u8 = 5;
+const DEFAULT_BRUSH_OPACITY: u8 = 100;
+const DEFAULT_BRUSH_HARDNESS: u8 = 50;
 const FIT_MARGIN_POINTS: f32 = 20.0;
 const MAX_RECENT_PROJECTS: usize = 8;
 
@@ -87,10 +90,10 @@ pub enum AfterSave {
     FillHiddenParts,
 }
 
-#[derive(Clone, Copy)]
 struct ActiveStroke {
     last_point: [f32; 2],
     mode: BrushMode,
+    soft: Option<SoftStroke>,
 }
 
 pub struct State {
@@ -110,6 +113,8 @@ pub struct State {
     pub tool: Tool,
     pub view: View,
     pub brush_radius: f32,
+    pub brush_opacity: u8,
+    pub brush_hardness: u8,
     pub active_layer: Option<LayerId>,
     pub zoom: f32,
     pub pan: [f32; 2],
@@ -154,6 +159,8 @@ impl Default for State {
             tool: Tool::Select,
             view: View::AllLayers,
             brush_radius: 6.0,
+            brush_opacity: DEFAULT_BRUSH_OPACITY,
+            brush_hardness: DEFAULT_BRUSH_HARDNESS,
             active_layer: None,
             zoom: 1.0,
             pan: [0.0, 0.0],
@@ -687,14 +694,31 @@ impl State {
         }
     }
 
+    pub fn active_layer_is_translucent(&self) -> bool {
+        self.doc
+            .as_ref()
+            .zip(self.active_layer)
+            .and_then(|(doc, id)| doc.layer(id))
+            .is_some_and(|layer| layer.translucent)
+    }
+
+    pub fn set_brush_opacity(&mut self, opacity: u8) {
+        self.brush_opacity = opacity.clamp(MIN_BRUSH_OPACITY, 100);
+    }
+
+    pub fn set_brush_hardness(&mut self, hardness: u8) {
+        self.brush_hardness = hardness.min(100);
+    }
+
     pub fn assign_selection_to_active_layer(&mut self) {
         let Some(active_layer) = self.active_layer else { return };
         if self.active_layer_is_locked() {
             return;
         }
         let Some(selection_mask) = self.selection_mask.take() else { return };
+        let brush_opacity = self.brush_opacity;
         if let Some(doc) = &mut self.doc {
-            doc.assign_selection_to_layer(active_layer, &selection_mask);
+            doc.assign_selection_with_opacity(active_layer, &selection_mask, brush_opacity);
         }
         self.selection_pieces.clear();
         self.redraw_all();
@@ -718,23 +742,40 @@ impl State {
     }
 
     pub fn begin_brush_stroke(&mut self, point: [f32; 2], mode: BrushMode) {
-        if self.active_layer.is_none() || self.active_layer_is_locked() {
+        let Some(active_layer) = self.active_layer else { return };
+        if self.active_layer_is_locked() {
             return;
         }
+        let brush_opacity = self.brush_opacity;
+        let brush_hardness = self.brush_hardness;
         let Some(doc) = &mut self.doc else { return };
         doc.record_undo_snapshot();
-        self.active_stroke = Some(ActiveStroke { last_point: point, mode });
+        let soft = doc.begin_soft_stroke(active_layer, mode, brush_opacity, brush_hardness);
+        self.active_stroke = Some(ActiveStroke { last_point: point, mode, soft });
         self.extend_brush_stroke(point);
     }
 
     pub fn extend_brush_stroke(&mut self, point: [f32; 2]) {
-        let (Some(stroke), Some(active_layer), Some(doc)) = (self.active_stroke, self.active_layer, &mut self.doc) else {
-            return;
+        let (Some(active_layer), Some(doc)) = (self.active_layer, &mut self.doc) else { return };
+        let Some(stroke) = &mut self.active_stroke else { return };
+        let region = match &mut stroke.soft {
+            Some(soft) => doc.soft_brush(soft, self.brush_radius, stroke.last_point, point),
+            None => doc.brush(
+                Brush {
+                    layer: active_layer,
+                    mode: stroke.mode,
+                    radius: self.brush_radius,
+                    opacity: self.brush_opacity,
+                    hardness: self.brush_hardness,
+                },
+                stroke.last_point,
+                point,
+            ),
         };
-        if let Some(region) = doc.brush(Brush { layer: active_layer, mode: stroke.mode, radius: self.brush_radius }, stroke.last_point, point) {
+        stroke.last_point = point;
+        if let Some(region) = region {
             self.redraw_region(region);
         }
-        self.active_stroke = Some(ActiveStroke { last_point: point, mode: stroke.mode });
     }
 
     pub fn finish_brush_stroke(&mut self) {
@@ -806,10 +847,53 @@ impl State {
         doc.set_layer_locked(id, !locked);
     }
 
+    fn layer_is_locked(&mut self, id: LayerId) -> bool {
+        let Some(doc) = &self.doc else { return false };
+        let Some(layer) = doc.layer(id) else { return false };
+        if !layer.locked {
+            return false;
+        }
+        self.notice_message = Some(format!("{} is locked. Unlock it first.", layer.name));
+        true
+    }
+
+    pub fn set_layer_translucent(&mut self, id: LayerId, translucent: bool) {
+        if self.layer_is_locked(id) {
+            return;
+        }
+        if let Some(doc) = &mut self.doc {
+            doc.set_layer_translucent(id, translucent);
+        }
+        self.redraw_all();
+    }
+
+    pub fn begin_layer_opacity_drag(&mut self, id: LayerId) {
+        if self.layer_is_locked(id) {
+            return;
+        }
+        if let Some(doc) = &mut self.doc {
+            doc.record_undo_snapshot();
+        }
+    }
+
+    pub fn update_layer_opacity_drag(&mut self, id: LayerId, opacity: u8) {
+        if self.layer_is_locked(id) {
+            return;
+        }
+        let changed = self
+            .doc
+            .as_mut()
+            .is_some_and(|doc| doc.set_layer_opacity_without_undo(id, opacity));
+        if changed {
+            self.redraw_all();
+        }
+    }
+
     pub fn move_layer_in_stack(&mut self, id: LayerId, direction: LayerStackDirection) {
         if let Some(doc) = &mut self.doc {
             doc.move_layer_in_stack(id, direction);
         }
+        self.redraw_all();
     }
 
     pub fn export_project(&mut self) {

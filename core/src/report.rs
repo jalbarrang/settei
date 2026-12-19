@@ -88,28 +88,43 @@ fn composite(layers: &[Layer], pixel_count: usize) -> Vec<[f32; 3]> {
 }
 
 pub fn measure(source: &Rgba, layers: &[Layer]) -> (Report, ReportMaps) {
+    let translucent = vec![false; layers.len()];
+    measure_with_translucent(source, layers, &translucent)
+}
+
+pub fn measure_with_translucent(source: &Rgba, layers: &[Layer], translucent: &[bool]) -> (Report, ReportMaps) {
     let (width, height) = source.size();
-    let masks: Vec<Mask> = layers.iter().map(|(_, image)| solid(image)).collect();
+    let solid_masks: Vec<Mask> = layers.iter().map(|(_, image)| solid(image)).collect();
+    let layer_masks: Vec<Mask> = layers
+        .iter()
+        .enumerate()
+        .map(|(index, (_, image))| if translucent[index] { painted(image) } else { solid_masks[index].clone() })
+        .collect();
     let mut front = Mask::new(width, height);
+    let mut covered = Mask::new(width, height);
     let mut per_layer = Vec::with_capacity(layers.len());
     let mut hidden = vec![Mask::new(width, height); layers.len()];
     for index in (0..layers.len()).rev() {
-        let mine = &masks[index];
+        let mine = &layer_masks[index];
         hidden[index] = mine.and(&front);
+        let copies = if translucent[index] { Vec::new() } else { copies_of(index, layers, &solid_masks) };
         per_layer.push(LayerReport {
             name: layers[index].0.clone(),
             px: mine.count(),
             visible_px: mine.and_not(&front).count(),
             hidden_px: hidden[index].count(),
             specks: speck_count(&layers[index].1),
-            copies: copies_of(index, layers, &masks),
+            copies,
         });
-        front = front.or(mine);
+        covered = covered.or(mine);
+        if !translucent[index] {
+            front = front.or(&solid_masks[index]);
+        }
     }
     per_layer.reverse();
     let mixed = composite(layers, width * height);
     let visible = Mask::from_fn(width, height, |i| source.alpha(i) > SOLID_ALPHA);
-    let holes = visible.and_not(&front);
+    let holes = visible.and_not(&covered);
     let wrong = Mask::from_fn(width, height, |i| {
         let difference: f32 = (0..3).map(|c| (mixed[i][c] - f32::from(source.pixels[i * 4 + c])).abs()).sum::<f32>() / 3.0;
         visible.get(i) && difference > WRONG_COLOUR_DIFFERENCE && !holes.get(i)

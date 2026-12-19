@@ -42,12 +42,24 @@ fn tool_hint(s: &State) -> String {
         ),
         Tool::Select if !s.selection_model_ready => "Select is loading…".into(),
         Tool::Select => format!("Click a part to select it (active layer: {active_layer_name}) · drag to move · right-click picks a layer"),
+        Tool::Brush if s.active_layer_is_translucent() => format!(
+            "Paint soft mask into {active_layer_name} ({}% opacity, {}% hard) · Alt erases · [ ] size · right-click picks a layer",
+            s.brush_opacity,
+            s.brush_hardness
+        ),
         Tool::Brush => format!("Paint into {active_layer_name} · hold Alt to take pixels out · [ ] size · right-click picks a layer"),
     }
 }
 
 fn hovered_layer_description(s: &State) -> Option<String> {
     let (doc, [x, y]) = (s.doc.as_ref()?, s.hovered_image_point?);
-    let id = doc.layer_at_pixel(x.floor() as i32, y.floor() as i32)?;
-    Some(format!("under pointer: {}", doc.layer(id)?.name))
+    let (px, py) = (x.floor() as i32, y.floor() as i32);
+    let translucent = doc.translucent_layer_at_pixel(px, py).and_then(|id| doc.layer(id));
+    let opaque = doc.opaque_layer_at_pixel(px, py).and_then(|id| doc.layer(id));
+    match (translucent, opaque) {
+        (Some(over), Some(under)) => Some(format!("under pointer: {} (over {})", over.name, under.name)),
+        (Some(over), None) => Some(format!("under pointer: {} (translucent)", over.name)),
+        (None, Some(under)) => Some(format!("under pointer: {}", under.name)),
+        (None, None) => None,
+    }
 }

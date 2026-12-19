@@ -88,6 +88,10 @@ pub fn view(s: &State, t: &Theme) -> El {
         viewport = viewport
             .child(ring("brush-dark", radius + 1.0, Color::BLACK.alpha(0.7)))
             .child(ring("brush-light", radius, Color::WHITE));
+        if s.active_layer_is_translucent() && s.brush_hardness < 95 {
+            let inner_radius = (radius * (f32::from(s.brush_hardness) / 100.0)).max(1.0);
+            viewport = viewport.child(ring("brush-hardness", inner_radius, Color::WHITE.alpha(0.45)));
+        }
     }
     viewport
 }

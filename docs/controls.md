@@ -77,6 +77,11 @@ pixel count (or "empty"). Selecting a row makes it active.
 - **↓**: move the active layer one step toward the back.
 - **Delete**: remove the active layer; its pixels become unowned and the nearest remaining
   layer becomes active.
+- **Active layer (Opaque / Translucent)**: toggle the active layer between normal opaque
+  ownership and a translucent overlay mask. When Translucent is active, the sidebar shows
+  **Layer opacity** (0–100%), **Brush opacity** (5–100%), and **Brush hardness** (0–100%)
+  sliders, and the brush cursor draws an inner ring showing the hardness core. Translucent
+  rows show a droplet icon and their opacity percentage.
 
 If visible pixels have no owner, the sidebar warns that they are red and that export gives
 them to a look-alike neighbour. If no layer is active, it prompts to pick one to paint into.

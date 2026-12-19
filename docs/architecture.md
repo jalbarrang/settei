@@ -63,11 +63,14 @@ an id, a name and a `#rrggbb` colour used to tint it in the editor.
 
 ### Brush
 
-`Doc::brush` paints a round brush from `from` to `to` in image pixels, stamping every half
-radius along the segment so fast strokes leave no gaps. `BrushMode::Paint` assigns visible
-pixels to the target layer. `BrushMode::Erase` only unowns pixels that already belong to
-that layer; pixels of other layers are untouched. Both return the bounding rectangle of the
-changed region, or `None` when nothing was touched.
+`Doc::brush` paints a round brush from `from` to `to` in image pixels, stamping along the
+segment so fast strokes leave no gaps. On opaque layers, `BrushMode::Paint` assigns visible
+pixels to the target layer and `BrushMode::Erase` only unowns pixels that already belong to
+that layer. On translucent layers, `Doc::begin_soft_stroke` and `Doc::soft_brush` track
+per-stroke maximum radial falloff (cubic smoothstep from `brush_hardness` to the radius) and
+apply `brush_opacity` over the pre-stroke mask with Porter-Duff blending, so a single stroke
+feathers smoothly without stamp buildup and never alters `owner_by_pixel`. Both return the
+bounding rectangle of the changed region, or `None` when nothing was touched.
 
 ### Selection
 
@@ -119,10 +122,12 @@ with 8-pixel cells in two light greys, blending source RGB by source alpha.
 | `PictureOnly` | The picture as it is, without ownership tinting. |
 
 In all tinted views, unowned visible pixels tint red (`UNOWNED_PIXEL_TINT`) once the document
-has at least one layer, so a freshly opened, unsplit picture shows as it is. The current
-Segment Anything selection tints cyan (`SELECTION_PIXEL_TINT`) over any view. Unowned
-pixels and selection overlays are drawn directly on the canvas buffer; `Pixels` keeps its own
-copy, and the app hands it only the rows that changed (`update_rects`).
+has at least one layer, so a freshly opened, unsplit picture shows as it is. Translucent
+layers blend their tint proportionally to `(mask / 255) * (opacity / 100)` over `AllLayers`,
+and isolate with soft dimming when selected in `ActiveLayer`. The current Segment Anything
+selection tints cyan (`SELECTION_PIXEL_TINT`) over any view. Unowned pixels and selection
+overlays are drawn directly on the canvas buffer; `Pixels` keeps its own copy, and the app
+hands it only the rows that changed (`update_rects`).
 
 The canvas viewport converts between viewport points and picture pixels with `pan` and
 `zoom`. A 40-point total margin (20 points per side) is reserved when fitting the picture,
